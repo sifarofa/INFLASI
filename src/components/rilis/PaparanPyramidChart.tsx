@@ -629,12 +629,12 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
   };
 
   return (
-    <section className="rounded-lg border border-slate-200 bg-white">
+    <section className="rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden">
       {/* Header + Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
         <div>
           <h4 className="text-sm font-bold text-slate-900">
-            3. Chart Piramida Frekuensi Komoditas Pendorong &amp; Penahan Inflasi — {activeRegionName}
+            Chart Piramida Frekuensi Komoditas Pendorong &amp; Penahan Inflasi — {activeRegionName}
           </h4>
           <p className="text-xs text-slate-500">
             Menampilkan {filteredRows.length} komoditas dengan {basisLabel} pada rentang {rangeLabel} ({analysis.totalAvailableMonths} bulan), diurutkan berdasarkan frekuensi kemunculan.
@@ -645,7 +645,7 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
           <button
             type="button"
             onClick={() => setShowDetailTable((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
           >
             <TableIcon className="h-3.5 w-3.5" />
             <span>{showDetailTable ? 'Sembunyikan Tabel' : 'Lihat Tabel Rincian'}</span>
@@ -654,16 +654,16 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
             type="button"
             onClick={handleExportExcel}
             disabled={filteredRows.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
           >
             <Download className="h-3.5 w-3.5" />
-            <span>Excel</span>
+            <span>Export Excel (.xlsx)</span>
           </button>
           <button
             type="button"
             onClick={handleDownloadPng}
             disabled={displayedRows.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-md bg-sky-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-800 disabled:opacity-50 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
           >
             <ImageDown className="h-3.5 w-3.5" />
             <span>Download PNG</span>

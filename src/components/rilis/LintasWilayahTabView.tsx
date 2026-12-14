@@ -30,6 +30,7 @@ import {
 } from '../../utils/rilisExcelAndChartExport';
 import { SbhTop20Modal } from './SbhTop20Modal';
 
+type LintasSubTab = 'top10' | 'jejer' | 'sbh20';
 type JejerCategoryFilter = 'ALL' | 'INFLASI' | 'DEFLASI';
 type JejerSortConfig = { key: string; dir: 'asc' | 'desc' } | null;
 
@@ -99,52 +100,36 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
   lockedSbhCodes,
   onSaveLockedSbhCodes,
 }) => {
-  const regions = useMemo(() => getKalbarRegionsInDatabase(records), [records]);
-
-  const kabKotaOptions = useMemo(
-    () => regions.filter((r) => r.regionLevel === 'KABKOTA'),
-    [regions]
-  );
-
-  const defaultKabKota = useMemo(() => {
-    const ptk = kabKotaOptions.find((r) => r.kodeKota === '6171');
-    return ptk?.kodeKota ?? kabKotaOptions[0]?.kodeKota ?? regions[0]?.kodeKota ?? '';
-  }, [kabKotaOptions, regions]);
-
-  const [selectedKabKota, setSelectedKabKota] = useState<string>(defaultKabKota);
-  const activeKabKota = (kabKotaOptions.length > 0 ? kabKotaOptions : regions).some(
-    (r) => r.kodeKota === selectedKabKota
-  )
-    ? selectedKabKota
-    : defaultKabKota;
-
-  const activeProvinsi = KALBAR_PROVINCE_CODE;
-
-  const [sbhModalOpen, setSbhModalOpen] = useState(false);
-  const [jejerViewMode, setJejerViewMode] = useState<'BOTH' | 'MOM' | 'YOY'>('BOTH');
+  const [activeSubTab, setActiveSubTab] = useState<LintasSubTab>('top10');
+  const [jejerLimit, setJejerLimit] = useState<10 | 20>(10);
+  const [jejerIndicator, setJejerIndicator] = useState<RilisIndicator>(filter.indicator);
   const [jejerCategoryFilter, setJejerCategoryFilter] = useState<JejerCategoryFilter>('ALL');
   const [jejerSort, setJejerSort] = useState<Record<'MOM' | 'YOY', JejerSortConfig>>({
     MOM: null,
     YOY: null,
   });
   const [sbhSort, setSbhSort] = useState<JejerSortConfig>(null);
+  const [sbhModalOpen, setSbhModalOpen] = useState(false);
 
+  const regions = useMemo(() => getKalbarRegionsInDatabase(records), [records]);
+  const activeTop10Region = useMemo(() => {
+    if (regions.some((r) => r.kodeKota === filter.wilayah)) return filter.wilayah;
+    const ptk = regions.find((r) => r.kodeKota === '6171');
+    return ptk?.kodeKota ?? regions[0]?.kodeKota ?? KALBAR_PROVINCE_CODE;
+  }, [regions, filter.wilayah]);
+
+  const activeProvinsi = KALBAR_PROVINCE_CODE;
   const periodLabel = formatFullBulanTahun(filter.tahun, filter.bulan);
   const indicatorLabel = filter.indicator === 'MOM' ? 'MtM' : 'YoY';
 
-  const top10KabKota = useMemo(
-    () => getKabKotaTop10(records, filter.tahun, filter.bulan, activeKabKota, filter.indicator),
-    [records, filter.tahun, filter.bulan, activeKabKota, filter.indicator]
+  const top10Wilayah = useMemo(
+    () => getKabKotaTop10(records, filter.tahun, filter.bulan, activeTop10Region, filter.indicator),
+    [records, filter.tahun, filter.bulan, activeTop10Region, filter.indicator]
   );
 
-  const jejerMtM = useMemo(
-    () => getJejerAnchored20Matrix(records, filter.tahun, filter.bulan, 'MOM', 20),
-    [records, filter.tahun, filter.bulan]
-  );
-
-  const jejerYoY = useMemo(
-    () => getJejerAnchored20Matrix(records, filter.tahun, filter.bulan, 'YOY', 20),
-    [records, filter.tahun, filter.bulan]
+  const jejerMatrix = useMemo(
+    () => getJejerAnchored20Matrix(records, filter.tahun, filter.bulan, jejerIndicator, jejerLimit),
+    [records, filter.tahun, filter.bulan, jejerIndicator, jejerLimit]
   );
 
   const catalog = useMemo(() => getCommodityCatalog(records), [records]);
@@ -165,6 +150,19 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
       ),
     [records, filter.tahun, filter.bulan, activeProvinsi, filter.indicator, top20Sbh.items]
   );
+
+  const currentJejerSort = jejerSort[jejerIndicator];
+  const displayJejerRows = useMemo(
+    () => getFilteredSortedJejerRows(jejerMatrix, jejerCategoryFilter, currentJejerSort),
+    [jejerMatrix, jejerCategoryFilter, currentJejerSort]
+  );
+
+  const showSplitBoundary =
+    jejerCategoryFilter === 'ALL' &&
+    currentJejerSort === null &&
+    jejerMatrix.deflationRows.length > 0 &&
+    jejerMatrix.inflationRows.length > 0;
+  const firstInfIdx = jejerMatrix.deflationRows.length;
 
   const filteredSortedSbhRows: JejerSbhRow[] = useMemo(() => {
     const anchorCol =
@@ -200,15 +198,15 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
     });
   }, [jejer20Sbh.rows, jejer20Sbh.columns, jejerCategoryFilter, sbhSort]);
 
-  const activeKabKotaName =
-    regions.find((r) => r.kodeKota === activeKabKota)?.namaKota ?? activeKabKota;
+  const activeTop10RegionName =
+    regions.find((r) => r.kodeKota === activeTop10Region)?.namaKota ?? activeTop10Region;
   const activeProvName = 'KALIMANTAN BARAT';
 
   const handleExportKabTop10 = () => {
     const rows: Array<Array<string | number>> = [];
     for (let i = 0; i < 10; i++) {
-      const inf = top10KabKota.topInflation[i];
-      const def = top10KabKota.topDeflation[i];
+      const inf = top10Wilayah.topInflation[i];
+      const def = top10Wilayah.topDeflation[i];
       rows.push([
         i + 1,
         inf ? inf.kodeKomoditas : '',
@@ -222,9 +220,9 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
       ]);
     }
     exportTableToXlsx({
-      fileName: `Top10_Komoditas_${activeKabKota}_${indicatorLabel}_${filter.tahun}_${filter.bulan}.xlsx`,
-      sheetName: 'Top10_KabKota',
-      title: `TOP 10 KOMODITAS PENDORONG INFLASI & DEFLASI — ${activeKabKotaName}`,
+      fileName: `Top10_Komoditas_${activeTop10Region}_${indicatorLabel}_${filter.tahun}_${filter.bulan}.xlsx`,
+      sheetName: 'Top10_Wilayah',
+      title: `TOP 10 KOMODITAS PENDORONG INFLASI & DEFLASI — ${activeTop10RegionName}`,
       subtitle: `Periode: ${periodLabel} · Indikator: ${indicatorLabel}`,
       headers: [
         'Peringkat',
@@ -253,42 +251,33 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
         : jejerCategoryFilter === 'DEFLASI'
         ? 'Penahan Inflasi (-)'
         : 'Penahan & Pendorong Inflasi';
-    const headers = [
-      'Kode Komoditas',
-      'Nama Komoditas',
-      'Kategori',
-      ...columns.map((c) => `${c.displayCode} (${c.shortName})`),
-    ];
-
-    const rows: Array<Array<string | number | null>> = rowsToExport.map((row) => [
-      row.kodeKomoditas,
-      row.namaKomoditas,
-      row.direction === 'DEFLASI' ? 'Penahan Inflasi (-)' : 'Pendorong Inflasi (+)',
-      ...columns.map((col) => {
-        const cell = row.cells[col.kodeKota];
-        return cell ? Number(cell.andil.toFixed(4)) : null;
-      }),
-    ]);
 
     exportTableToXlsx({
-      fileName: `Tabel_Jejer_Andil_${indLabel}_Kalbar_${filter.tahun}_${filter.bulan}.xlsx`,
+      fileName: `Tabel_Jejer_${jejerLimit}_Andil_${indLabel}_Kalbar_${filter.tahun}_${filter.bulan}.xlsx`,
       sheetName: `Jejer_Andil_${indLabel}`,
-      title: `TABEL JEJER KOMODITAS — ANDIL ${indLabel.toUpperCase()} (${periodLabel})`,
+      title: `TABEL JEJER ${jejerLimit} KOMODITAS — ANDIL ${indLabel.toUpperCase()} (${periodLabel})`,
       subtitle: `Provinsi Kalimantan Barat (6100) & Kab/Kota IHK · Kategori: ${catLabel}`,
-      headers,
-      rows,
+      headers: [
+        'Kode Komoditas',
+        'Nama Komoditas',
+        'Kategori',
+        ...columns.map((c) => `${c.displayCode} (${c.shortName})`),
+      ],
+      rows: rowsToExport.map((row) => [
+        row.kodeKomoditas,
+        row.namaKomoditas,
+        row.direction === 'DEFLASI' ? 'Penahan Inflasi (-)' : 'Pendorong Inflasi (+)',
+        ...columns.map((col) => {
+          const cell = row.cells[col.kodeKota];
+          return cell ? Number(cell.andil.toFixed(4)) : null;
+        }),
+      ]),
     });
   };
 
-  const handleDownloadJejerMatrixPng = (
-    ind: RilisIndicator,
-    groupLabel: string,
-    columns: JejerAnchoredColumn[],
-    rowsToExport: JejerAnchoredRow[],
-    showSplitBoundary: boolean,
-    firstInfIdx: number
-  ) => {
-    const indLabel = ind === 'MOM' ? 'MtM' : 'YoY';
+  const handleDownloadJejerMatrixPng = () => {
+    const indLabel = jejerIndicator === 'MOM' ? 'MtM' : 'YoY';
+    const groupLabel = `Andil ${indLabel}`;
     const catLabel =
       jejerCategoryFilter === 'INFLASI'
         ? 'Pendorong Inflasi (+)'
@@ -297,8 +286,8 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
         : 'Penahan & Pendorong Inflasi';
 
     downloadStructuredTableAsPng({
-      fileName: `Tabel_Jejer_Andil_${indLabel}_Kalbar_${filter.tahun}_${filter.bulan}.png`,
-      title: `Tabel Jejer 20 Komoditas — ${groupLabel} (${periodLabel})`,
+      fileName: `Tabel_Jejer_${jejerLimit}_Andil_${indLabel}_Kalbar_${filter.tahun}_${filter.bulan}.png`,
+      title: `Tabel Jejer ${jejerLimit} Komoditas — ${groupLabel} (${periodLabel})`,
       subtitle: `Provinsi Kalimantan Barat (6100) & Kab/Kota IHK · Kategori: ${catLabel}`,
       headerTheme: 'amber',
       groupHeader: {
@@ -310,7 +299,7 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
       columns: [
         { key: 'kode', label: 'Kode Komoditas', align: 'center', minWidth: 112 },
         { key: 'nama', label: 'Nama Komoditas', align: 'left', minWidth: 230 },
-        ...columns.map((col) => ({
+        ...jejerMatrix.columns.map((col) => ({
           key: col.kodeKota,
           codeLabel: col.displayCode,
           label: col.shortName,
@@ -319,12 +308,12 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
           highlightHeader: col.kodeKota === KALBAR_PROVINCE_CODE,
         })),
       ],
-      rows: rowsToExport.map((row, rIdx) => ({
+      rows: displayJejerRows.map((row, rIdx) => ({
         topBorderColor: showSplitBoundary && rIdx === firstInfIdx ? '#047857' : undefined,
         cells: [
           { text: row.kodeKomoditas, mono: true, color: '#1e293b' },
           { text: row.namaKomoditas, bold: true, color: '#0f172a' },
-          ...columns.map((col) => {
+          ...jejerMatrix.columns.map((col) => {
             const cell = row.cells[col.kodeKota];
             if (!cell) {
               return { text: '', bgColor: '#fcd34d' };
@@ -423,168 +412,257 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
     });
   };
 
+  const renderSortIcon = (sortCfg: JejerSortConfig, key: string) => {
+    if (!sortCfg || sortCfg.key !== key) {
+      return <ArrowUpDown className="h-3 w-3 opacity-45 shrink-0" />;
+    }
+    return sortCfg.dir === 'asc' ? (
+      <ArrowUp className="h-3 w-3 text-sky-700 shrink-0" />
+    ) : (
+      <ArrowDown className="h-3 w-3 text-sky-700 shrink-0" />
+    );
+  };
+
+  const handleJejerHeaderSort = (key: string, defaultDir: 'asc' | 'desc') => {
+    setJejerSort((prev) => ({
+      ...prev,
+      [jejerIndicator]: toggleColumnSort(prev[jejerIndicator], key, defaultDir),
+    }));
+  };
+
   return (
-    <div className="space-y-6">
-      {/* 2.1 Top 10 Komoditas per Kab/Kota */}
-      <section className="rounded-lg border border-slate-200 bg-white">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
-          <div>
-            <h3 className="text-sm font-bold text-slate-900">
-              1. Top 10 Komoditas & Nilai Andil per Kabupaten/Kota ({indicatorLabel})
-            </h3>
-            <p className="text-xs text-slate-500">
-              Peringkat 1–10 komoditas pendorong Inflasi (+) dan Deflasi (-) untuk Kab/Kota terpilih pada {periodLabel}.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <label htmlFor="lw-kabkota" className="text-xs font-semibold text-slate-600">
-              Kab/Kota:
-            </label>
-            <select
-              id="lw-kabkota"
-              value={activeKabKota}
-              onChange={(e) => setSelectedKabKota(e.target.value)}
-              className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900 max-w-xs"
+    <div className="space-y-4">
+      {/* Sub-Tab Pills */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          className="inline-flex flex-wrap items-center gap-1 rounded-full bg-slate-200/70 p-1"
+          role="tablist"
+          aria-label="Sub-menu Lintas Wilayah"
+        >
+          {(
+            [
+              { id: 'top10', label: 'Top 10 per Kab/Kota' },
+              { id: 'jejer', label: 'Tabel Jejer 10 Komoditas' },
+              { id: 'sbh20', label: 'Tabel Jejer 20 Komoditas SBH' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeSubTab === tab.id}
+              onClick={() => setActiveSubTab(tab.id)}
+              className={`rounded-full px-4 py-1.5 text-xs font-bold transition-colors whitespace-nowrap ${
+                activeSubTab === tab.id
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
             >
-              {(kabKotaOptions.length > 0 ? kabKotaOptions : regions).map((r) => (
-                <option key={r.kodeKota} value={r.kodeKota}>
-                  {r.kodeKota} — {r.namaKota} ({r.provinsiNama})
-                </option>
-              ))}
-            </select>
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <span className="text-xs text-slate-500">
+          Kalbar (6100) &amp; Kab/Kota IHK · {periodLabel}
+        </span>
+      </div>
+
+      {/* Sub-Tab 1: Top 10 per Kab/Kota */}
+      {activeSubTab === 'top10' && (
+        <section className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Top 10 Komoditas Pendorong &amp; Penahan ({indicatorLabel}) — {activeTop10RegionName}
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {periodLabel} · Wilayah mengikuti filter global di atas
+              </p>
+            </div>
             <button
               type="button"
               onClick={handleExportKabTop10}
-              className="inline-flex items-center gap-1.5 rounded-md bg-sky-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-800 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800 whitespace-nowrap"
             >
               <Download className="h-3.5 w-3.5" />
               <span>Export Excel (.xlsx)</span>
             </button>
           </div>
-        </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
-          {/* Top 10 Inflasi */}
-          <div className="min-w-0">
-            <div className="bg-rose-50/70 border-b border-slate-200 px-4 py-2.5 text-sm font-bold text-rose-900">
-              Top 10 Pendorong Inflasi ({indicatorLabel}) — {activeKabKotaName}
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full table-fixed text-sm border-collapse">
-                <thead className="bg-slate-50 text-slate-600 text-[13px] border-b border-slate-200">
-                  <tr>
-                    <th className="px-2.5 py-2.5 text-center font-semibold w-12">No</th>
-                    <th className="px-3 py-2.5 text-left font-semibold">Komoditas</th>
-                    <th className="px-3 py-2.5 text-right font-semibold w-28 whitespace-nowrap">Inf {indicatorLabel}</th>
-                    <th className="px-3 py-2.5 text-right font-semibold w-32 whitespace-nowrap">Andil {indicatorLabel}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {top10KabKota.topInflation.length === 0 ? (
+          <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+            {/* Top 10 Inflasi */}
+            <div className="min-w-0">
+              <div className="bg-rose-50/70 border-b border-slate-200 px-4 py-2.5 text-sm font-bold text-rose-700">
+                Top 10 Pendorong Inflasi ({indicatorLabel}) — {activeTop10RegionName}
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full table-fixed text-sm border-collapse">
+                  <thead className="bg-slate-50 text-slate-600 text-xs border-b border-slate-200">
                     <tr>
-                      <td colSpan={4} className="px-4 py-6 text-center text-slate-500">
-                        Tidak ada komoditas pendorong inflasi pada periode ini.
-                      </td>
+                      <th className="px-3 py-2.5 text-center font-semibold w-12">No</th>
+                      <th className="px-3 py-2.5 text-left font-semibold">Komoditas</th>
+                      <th className="px-3 py-2.5 text-right font-semibold w-28 whitespace-nowrap">
+                        Inf {indicatorLabel}
+                      </th>
+                      <th className="px-3 py-2.5 text-right font-semibold w-32 whitespace-nowrap">
+                        Andil {indicatorLabel}
+                      </th>
                     </tr>
-                  ) : (
-                    top10KabKota.topInflation.map((r, idx) => (
-                      <tr key={`t10inf-${r.kodeKomoditas}`} className="hover:bg-slate-50">
-                        <td className="px-2.5 py-2.5 text-center font-mono text-slate-500 tabular-nums">
-                          {idx + 1}
-                        </td>
-                        <td className="px-3 py-2.5 font-semibold text-slate-900 truncate" title={r.namaKomoditas}>
-                          {r.namaKomoditas}
-                        </td>
-                        <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                          {formatSignedPct(getInfByIndicator(r, filter.indicator), 2)}
-                        </td>
-                        <td className="px-3 py-2.5 text-right font-mono tabular-nums font-bold text-rose-700 whitespace-nowrap">
-                          {formatAndil(getAndilByIndicator(r, filter.indicator), 4)}
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {top10Wilayah.topInflation.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="px-4 py-8 text-center text-slate-500 text-xs">
+                          Tidak ada komoditas pendorong inflasi pada periode ini.
                         </td>
                       </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+                    ) : (
+                      top10Wilayah.topInflation.map((r, idx) => (
+                        <tr key={`t10inf-${r.kodeKomoditas}`} className="hover:bg-slate-50/80">
+                          <td className="px-3 py-2.5 text-center font-mono text-slate-400 tabular-nums">
+                            {idx + 1}
+                          </td>
+                          <td className="px-3 py-2.5 font-semibold text-slate-900 truncate" title={r.namaKomoditas}>
+                            {r.namaKomoditas}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                            {formatSignedPct(getInfByIndicator(r, filter.indicator), 2)}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                            <span className="inline-block rounded px-2 py-0.5 font-bold text-rose-600 bg-rose-50">
+                              {formatAndil(getAndilByIndicator(r, filter.indicator), 4)}
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Top 10 Deflasi */}
+            <div className="min-w-0">
+              <div className="bg-emerald-50/70 border-b border-slate-200 px-4 py-2.5 text-sm font-bold text-emerald-700">
+                Top 10 Pendorong Deflasi ({indicatorLabel}) — {activeTop10RegionName}
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full table-fixed text-sm border-collapse">
+                  <thead className="bg-slate-50 text-slate-600 text-xs border-b border-slate-200">
+                    <tr>
+                      <th className="px-3 py-2.5 text-center font-semibold w-12">No</th>
+                      <th className="px-3 py-2.5 text-left font-semibold">Komoditas</th>
+                      <th className="px-3 py-2.5 text-right font-semibold w-28 whitespace-nowrap">
+                        Inf {indicatorLabel}
+                      </th>
+                      <th className="px-3 py-2.5 text-right font-semibold w-32 whitespace-nowrap">
+                        Andil {indicatorLabel}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {top10Wilayah.topDeflation.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="px-4 py-8 text-center text-slate-500 text-xs">
+                          Tidak ada komoditas pendorong deflasi pada periode ini.
+                        </td>
+                      </tr>
+                    ) : (
+                      top10Wilayah.topDeflation.map((r, idx) => (
+                        <tr key={`t10def-${r.kodeKomoditas}`} className="hover:bg-slate-50/80">
+                          <td className="px-3 py-2.5 text-center font-mono text-slate-400 tabular-nums">
+                            {idx + 1}
+                          </td>
+                          <td className="px-3 py-2.5 font-semibold text-slate-900 truncate" title={r.namaKomoditas}>
+                            {r.namaKomoditas}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                            {formatSignedPct(getInfByIndicator(r, filter.indicator), 2)}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                            <span className="inline-block rounded px-2 py-0.5 font-bold text-emerald-600 bg-emerald-50">
+                              {formatAndil(getAndilByIndicator(r, filter.indicator), 4)}
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Sub-Tab 2: Tabel Jejer 10 (atau 20) Komoditas */}
+      {activeSubTab === 'jejer' && (
+        <section className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Tabel Jejer {jejerLimit} Komoditas — Andil {jejerIndicator === 'MOM' ? 'MtM' : 'YoY'} ({periodLabel})
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Menampilkan {displayJejerRows.length} komoditas · Klik header kolom untuk urutkan (↑↓) · Sel kuning = tidak masuk paket SBH wilayah
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {currentJejerSort && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setJejerSort((prev) => ({ ...prev, [jejerIndicator]: null }))
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Reset</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleDownloadJejerMatrixPng}
+                disabled={displayJejerRows.length === 0}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+              >
+                <ImageDown className="h-3.5 w-3.5" />
+                <span>Download PNG</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  handleExportJejerMatrix(jejerIndicator, jejerMatrix.columns, displayJejerRows)
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800 whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Export Excel (.xlsx)</span>
+              </button>
             </div>
           </div>
 
-          {/* Top 10 Deflasi */}
-          <div className="min-w-0">
-            <div className="bg-emerald-50/70 border-b border-slate-200 px-4 py-2.5 text-sm font-bold text-emerald-900">
-              Top 10 Pendorong Deflasi ({indicatorLabel}) — {activeKabKotaName}
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full table-fixed text-sm border-collapse">
-                <thead className="bg-slate-50 text-slate-600 text-[13px] border-b border-slate-200">
-                  <tr>
-                    <th className="px-2.5 py-2.5 text-center font-semibold w-12">No</th>
-                    <th className="px-3 py-2.5 text-left font-semibold">Komoditas</th>
-                    <th className="px-3 py-2.5 text-right font-semibold w-28 whitespace-nowrap">Inf {indicatorLabel}</th>
-                    <th className="px-3 py-2.5 text-right font-semibold w-32 whitespace-nowrap">Andil {indicatorLabel}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {top10KabKota.topDeflation.length === 0 ? (
-                    <tr>
-                      <td colSpan={4} className="px-4 py-6 text-center text-slate-500">
-                        Tidak ada komoditas pendorong deflasi pada periode ini.
-                      </td>
-                    </tr>
-                  ) : (
-                    top10KabKota.topDeflation.map((r, idx) => (
-                      <tr key={`t10def-${r.kodeKomoditas}`} className="hover:bg-slate-50">
-                        <td className="px-2.5 py-2.5 text-center font-mono text-slate-500 tabular-nums">
-                          {idx + 1}
-                        </td>
-                        <td className="px-3 py-2.5 font-semibold text-slate-900 truncate" title={r.namaKomoditas}>
-                          {r.namaKomoditas}
-                        </td>
-                        <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                          {formatSignedPct(getInfByIndicator(r, filter.indicator), 2)}
-                        </td>
-                        <td className="px-3 py-2.5 text-right font-mono tabular-nums font-bold text-emerald-700 whitespace-nowrap">
-                          {formatAndil(getAndilByIndicator(r, filter.indicator), 4)}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Kalbar Scope, Category Filter & Display Switch Strip for Tabel Jejer */}
-      <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="text-xs font-semibold text-slate-800">
-          Cakupan Tabel Jejer: Prov. Kalimantan Barat (6100) &amp; Kab/Kota IHK di Kalbar ·{' '}
-          <span className="font-mono text-slate-600">{periodLabel}</span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          {/* Category Filter: Pendorong / Penahan Inflasi */}
-          <div className="flex items-center gap-1.5">
-            <span className="text-xs font-semibold text-slate-600">Kategori:</span>
-            <div className="inline-flex items-center rounded-md bg-white border border-slate-200 p-0.5">
+          {/* Card Sub-Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/70 px-5 py-2.5">
+            <div className="inline-flex items-center rounded-lg bg-white border border-slate-200 p-0.5">
               {(
                 [
-                  { id: 'ALL', label: 'Semua (Penahan & Pendorong)' },
-                  { id: 'INFLASI', label: 'Pendorong Inflasi (+)' },
-                  { id: 'DEFLASI', label: 'Penahan Inflasi (-)' },
+                  { id: 'ALL', label: 'Semua' },
+                  { id: 'INFLASI', label: 'Pendorong (+)' },
+                  { id: 'DEFLASI', label: 'Penahan (-)' },
                 ] as const
               ).map((cat) => (
                 <button
                   key={cat.id}
                   type="button"
                   onClick={() => setJejerCategoryFilter(cat.id)}
-                  className={`rounded px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
                     jejerCategoryFilter === cat.id
                       ? cat.id === 'INFLASI'
-                        ? 'bg-rose-700 text-white'
+                        ? 'bg-rose-600 text-white'
                         : cat.id === 'DEFLASI'
-                        ? 'bg-emerald-700 text-white'
+                        ? 'bg-emerald-600 text-white'
                         : 'bg-slate-900 text-white'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
@@ -593,447 +671,344 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
                 </button>
               ))}
             </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center rounded-lg bg-white border border-slate-200 p-0.5">
+                {(['MOM', 'YOY'] as const).map((ind) => (
+                  <button
+                    key={`ji-${ind}`}
+                    type="button"
+                    onClick={() => setJejerIndicator(ind)}
+                    className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      jejerIndicator === ind
+                        ? 'bg-slate-900 text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {ind === 'MOM' ? 'Andil MtM' : 'Andil YoY'}
+                  </button>
+                ))}
+              </div>
+
+              <div className="inline-flex items-center rounded-lg bg-white border border-slate-200 p-0.5">
+                {([10, 20] as const).map((lim) => (
+                  <button
+                    key={`jl-${lim}`}
+                    type="button"
+                    onClick={() => setJejerLimit(lim)}
+                    className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      jejerLimit === lim
+                        ? 'bg-slate-900 text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {lim} Komoditas
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
-          {/* Display Indicator Switch */}
-          <div className="inline-flex items-center rounded-md bg-white border border-slate-200 p-0.5">
-            {(
-              [
-                { id: 'BOTH', label: 'MtM & YoY' },
-                { id: 'MOM', label: 'MtM Saja' },
-                { id: 'YOY', label: 'YoY Saja' },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setJejerViewMode(opt.id)}
-                className={`rounded px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
-                  jejerViewMode === opt.id
-                    ? 'bg-sky-700 text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* 2.2 Tabel Jejer Andil MtM & Andil YoY (20 Komoditas Penahan & 20 Komoditas Pendorong) */}
-      {(
-        [
-          {
-            id: 'MOM' as const,
-            show: jejerViewMode === 'BOTH' || jejerViewMode === 'MOM',
-            title: '2A. Tabel Jejer 20 Komoditas Penahan & Pendorong Inflasi — Andil MtM',
-            groupLabel: 'Andil MtM',
-            matrix: jejerMtM,
-          },
-          {
-            id: 'YOY' as const,
-            show: jejerViewMode === 'BOTH' || jejerViewMode === 'YOY',
-            title: '2B. Tabel Jejer 20 Komoditas Penahan & Pendorong Inflasi — Andil YoY',
-            groupLabel: 'Andil YoY',
-            matrix: jejerYoY,
-          },
-        ] as const
-      )
-        .filter((cfg) => cfg.show)
-        .map((cfg) => {
-          const currentSort = jejerSort[cfg.id];
-          const displayRows = getFilteredSortedJejerRows(
-            cfg.matrix,
-            jejerCategoryFilter,
-            currentSort
-          );
-          const showSplitBoundary =
-            jejerCategoryFilter === 'ALL' &&
-            currentSort === null &&
-            cfg.matrix.deflationRows.length > 0 &&
-            cfg.matrix.inflationRows.length > 0;
-          const firstInfIdx = cfg.matrix.deflationRows.length;
-
-          const renderSortIcon = (key: string) => {
-            if (!currentSort || currentSort.key !== key) {
-              return <ArrowUpDown className="h-3 w-3 opacity-45 shrink-0" />;
-            }
-            return currentSort.dir === 'asc' ? (
-              <ArrowUp className="h-3 w-3 text-sky-700 shrink-0" />
-            ) : (
-              <ArrowDown className="h-3 w-3 text-sky-700 shrink-0" />
-            );
-          };
-
-          const handleHeaderSort = (key: string, defaultDir: 'asc' | 'desc') => {
-            setJejerSort((prev) => ({
-              ...prev,
-              [cfg.id]: toggleColumnSort(prev[cfg.id], key, defaultDir),
-            }));
-          };
-
-          return (
-            <section key={`jejer-${cfg.id}`} className="rounded-lg border border-slate-200 bg-white">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">
-                    {cfg.title} ({periodLabel})
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Menampilkan {displayRows.length} komoditas · Klik header kolom mana saja untuk mengurutkan (↑↓) · Sel kuning menandakan komoditas tidak tersedia di paket wilayah tersebut.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  {currentSort && (
+          <div className="overflow-x-auto max-h-[680px]">
+            <table className="min-w-full text-xs border-collapse">
+              <thead className="sticky top-0 z-20">
+                <tr>
+                  <th
+                    rowSpan={2}
+                    className="sticky left-0 z-30 bg-slate-100 text-slate-900 px-2.5 py-2 text-center font-bold border-b border-r border-slate-300 w-[116px] min-w-[116px]"
+                  >
                     <button
                       type="button"
-                      onClick={() =>
-                        setJejerSort((prev) => ({ ...prev, [cfg.id]: null }))
-                      }
-                      className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                      onClick={() => handleJejerHeaderSort('kode', 'asc')}
+                      className="inline-flex items-center justify-center gap-1 w-full hover:text-sky-700"
                     >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      <span>Reset Urutan</span>
+                      <span>Kode</span>
+                      {renderSortIcon(currentJejerSort, 'kode')}
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleDownloadJejerMatrixPng(
-                        cfg.id,
-                        cfg.groupLabel,
-                        cfg.matrix.columns,
-                        displayRows,
-                        showSplitBoundary,
-                        firstInfIdx
-                      )
-                    }
-                    disabled={displayRows.length === 0}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+                  </th>
+                  <th
+                    rowSpan={2}
+                    className="sticky left-[116px] z-30 bg-slate-100 text-slate-900 px-3 py-2 text-left font-bold border-b border-r-2 border-slate-700 min-w-[230px]"
                   >
-                    <ImageDown className="h-3.5 w-3.5" />
-                    <span>Download PNG</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleExportJejerMatrix(cfg.id, cfg.matrix.columns, displayRows)}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-sky-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-800 whitespace-nowrap"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>Export Excel (.xlsx)</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="overflow-x-auto max-h-[760px]">
-                <table className="min-w-full text-xs border-collapse">
-                  <thead className="sticky top-0 z-20">
-                    <tr>
-                      <th
-                        rowSpan={2}
-                        className="sticky left-0 z-30 bg-slate-100 text-slate-900 px-2.5 py-2 text-center font-bold border-b border-r border-slate-300 w-[116px] min-w-[116px]"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => handleHeaderSort('kode', 'asc')}
-                          className="inline-flex items-center justify-center gap-1 w-full hover:text-sky-800"
-                          title="Urutkan berdasarkan Kode Komoditas"
-                        >
-                          <span>Kode Komoditas</span>
-                          {renderSortIcon('kode')}
-                        </button>
-                      </th>
-                      <th
-                        rowSpan={2}
-                        className="sticky left-[116px] z-30 bg-slate-100 text-slate-900 px-3 py-2 text-left font-bold border-b border-r-2 border-slate-700 min-w-[240px]"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => handleHeaderSort('nama', 'asc')}
-                          className="inline-flex items-center justify-between gap-2 w-full hover:text-sky-800"
-                          title="Urutkan berdasarkan Nama Komoditas"
-                        >
-                          <span>Nama Komoditas</span>
-                          {renderSortIcon('nama')}
-                        </button>
-                      </th>
-                      <th
-                        colSpan={cfg.matrix.columns.length}
-                        className="bg-amber-400 text-slate-950 px-3 py-1.5 text-center font-bold border-b border-amber-500"
-                      >
-                        {cfg.groupLabel}
-                      </th>
-                    </tr>
-                    <tr>
-                      {cfg.matrix.columns.map((col) => {
-                        const sortKey = `region:${col.kodeKota}`;
-                        const isActiveSort = currentSort?.key === sortKey;
-                        const defaultDir = jejerCategoryFilter === 'DEFLASI' ? 'asc' : 'desc';
-                        return (
-                          <th
-                            key={`jh-${cfg.id}-${col.kodeKota}`}
-                            className={`px-2.5 py-1.5 text-right font-bold border-b border-r border-slate-300 min-w-[108px] whitespace-nowrap transition-colors ${
-                              isActiveSort ? 'bg-amber-200 text-slate-950' : 'bg-amber-100 text-slate-900'
-                            }`}
-                            title={`Urutkan berdasarkan Andil ${col.displayCode} (${col.namaKota})`}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => handleHeaderSort(sortKey, defaultDir)}
-                              className="inline-flex items-center justify-end gap-1.5 w-full hover:text-sky-900"
-                            >
-                              <div className="text-right">
-                                <div className="font-mono text-xs">{col.displayCode}</div>
-                                <div className="text-[10px] font-semibold text-slate-600">
-                                  {col.shortName}
-                                </div>
-                              </div>
-                              {renderSortIcon(sortKey)}
-                            </button>
-                          </th>
-                        );
-                      })}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {displayRows.length === 0 ? (
-                      <tr>
-                        <td
-                          colSpan={2 + cfg.matrix.columns.length}
-                          className="px-4 py-8 text-center text-slate-500"
-                        >
-                          Tidak ada komoditas untuk filter kategori ini pada {periodLabel}.
-                        </td>
-                      </tr>
-                    ) : (
-                      displayRows.map((row, rIdx) => {
-                        const isBoundary = showSplitBoundary && rIdx === firstInfIdx;
-                        return (
-                          <tr
-                            key={`jr-${cfg.id}-${row.direction}-${row.kodeKomoditas}`}
-                            className={`hover:bg-sky-50/40 ${
-                              isBoundary ? 'border-t-2 border-emerald-700' : 'border-t border-slate-200'
-                            }`}
-                          >
-                            <td className="sticky left-0 z-10 bg-white px-2.5 py-1.5 font-mono text-slate-800 border-r border-slate-200 whitespace-nowrap w-[116px] min-w-[116px]">
-                              {row.kodeKomoditas}
-                            </td>
-                            <td className="sticky left-[116px] z-10 bg-white px-3 py-1.5 font-semibold text-slate-900 border-r-2 border-slate-700 whitespace-nowrap">
-                              {row.namaKomoditas}
-                            </td>
-                            {cfg.matrix.columns.map((col) => {
-                              const cell = row.cells[col.kodeKota];
-                              const isAnchor = col.kodeKota === cfg.matrix.anchorCode;
-                              if (!cell) {
-                                return (
-                                  <td
-                                    key={`jc-${cfg.id}-${row.kodeKomoditas}-${col.kodeKota}`}
-                                    title={`${row.namaKomoditas} tidak tersedia di paket SBH ${col.displayCode} (${col.shortName})`}
-                                    className="px-2.5 py-1.5 text-right font-mono border-r border-slate-200 bg-amber-300/85 text-slate-700"
-                                  >
-                                    &nbsp;
-                                  </td>
-                                );
-                              }
-                              return (
-                                <td
-                                  key={`jc-${cfg.id}-${row.kodeKomoditas}-${col.kodeKota}`}
-                                  className={`px-2.5 py-1.5 text-right font-mono tabular-nums border-r border-slate-200 whitespace-nowrap ${
-                                    isAnchor ? 'font-bold text-slate-950 bg-slate-50/70' : 'text-slate-900'
-                                  }`}
-                                >
-                                  {formatNumber(cell.andil, 4)}
-                                </td>
-                              );
-                            })}
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          );
-        })}
-
-      {/* 2.3 Tabel Jejer Khusus 20 Komoditas Andil Terbesar SBH */}
-      <section className="rounded-lg border border-slate-200 bg-white">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
-          <div>
-            <h3 className="text-sm font-bold text-slate-900">
-              3. Tabel Jejer Khusus 20 Komoditas Andil Terbesar SBH ({indicatorLabel})
-            </h3>
-            <p className="text-xs text-slate-500">
-              Provinsi {activeProvName} &amp; Kab/Kota ({filteredSortedSbhRows.length} komoditas) · Basis:{' '}
-              <strong className="text-slate-700">{top20Sbh.basisLabel}</strong>
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {sbhSort && (
-              <button
-                type="button"
-                onClick={() => setSbhSort(null)}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>Reset Urutan</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setSbhModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>Atur / Kunci 20 Komoditas SBH</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleDownloadJejerSbhPng}
-              disabled={filteredSortedSbhRows.length === 0}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
-            >
-              <ImageDown className="h-3.5 w-3.5" />
-              <span>Download PNG</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleExportJejerSbh}
-              className="inline-flex items-center gap-1.5 rounded-md bg-sky-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-800 whitespace-nowrap"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>Export Excel (.xlsx)</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="overflow-x-auto max-h-[600px]">
-          <table className="min-w-full text-xs border-collapse">
-            <thead className="bg-slate-900 text-white sticky top-0 z-20">
-              <tr>
-                <th className="sticky left-0 z-30 bg-slate-900 px-3 py-2.5 text-left font-bold border-r border-slate-700 min-w-[260px]">
-                  <button
-                    type="button"
-                    onClick={() => setSbhSort((prev) => toggleColumnSort(prev, 'nama', 'asc'))}
-                    className="inline-flex items-center justify-between gap-2 w-full hover:text-sky-200"
-                  >
-                    <span>Komoditas Andil Terbesar SBH</span>
-                    {!sbhSort || sbhSort.key !== 'nama' ? (
-                      <ArrowUpDown className="h-3.5 w-3.5 opacity-60 shrink-0" />
-                    ) : sbhSort.dir === 'asc' ? (
-                      <ArrowUp className="h-3.5 w-3.5 text-sky-300 shrink-0" />
-                    ) : (
-                      <ArrowDown className="h-3.5 w-3.5 text-sky-300 shrink-0" />
-                    )}
-                  </button>
-                </th>
-                {jejer20Sbh.columns.map((col) => {
-                  const sortKey = `region:${col.kodeKota}`;
-                  const defaultDir = jejerCategoryFilter === 'DEFLASI' ? 'asc' : 'desc';
-                  return (
-                    <th
-                      key={`sbh-col-${col.kodeKota}`}
-                      className={`px-3 py-2.5 text-right font-bold border-r border-slate-700 min-w-[116px] whitespace-nowrap ${
-                        col.regionLevel === 'PROVINSI' ? 'bg-sky-900' : ''
-                      }`}
+                    <button
+                      type="button"
+                      onClick={() => handleJejerHeaderSort('nama', 'asc')}
+                      className="inline-flex items-center justify-between gap-2 w-full hover:text-sky-700"
                     >
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSbhSort((prev) => toggleColumnSort(prev, sortKey, defaultDir))
-                        }
-                        className="inline-flex items-center justify-end gap-1.5 w-full hover:text-sky-200"
-                      >
-                        <div className="text-right">
-                          <div className="font-mono text-[11px] text-slate-300">
-                            {col.kodeKota === KALBAR_PROVINCE_CODE ? '6100' : col.kodeKota}
-                          </div>
-                          <div>{col.namaKota}</div>
-                        </div>
-                        {!sbhSort || sbhSort.key !== sortKey ? (
-                          <ArrowUpDown className="h-3.5 w-3.5 opacity-60 shrink-0" />
-                        ) : sbhSort.dir === 'asc' ? (
-                          <ArrowUp className="h-3.5 w-3.5 text-sky-300 shrink-0" />
-                        ) : (
-                          <ArrowDown className="h-3.5 w-3.5 text-sky-300 shrink-0" />
-                        )}
-                      </button>
-                    </th>
-                  );
-                })}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filteredSortedSbhRows.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={1 + jejer20Sbh.columns.length}
-                    className="px-4 py-8 text-center text-slate-500"
+                      <span>Nama Komoditas</span>
+                      {renderSortIcon(currentJejerSort, 'nama')}
+                    </button>
+                  </th>
+                  <th
+                    colSpan={jejerMatrix.columns.length}
+                    className="bg-amber-400 text-slate-950 px-3 py-1.5 text-center font-bold border-b border-amber-500"
                   >
-                    Tidak ada komoditas SBH untuk filter kategori ini pada {periodLabel}.
-                  </td>
+                    Andil {jejerIndicator === 'MOM' ? 'MtM' : 'YoY'}
+                  </th>
                 </tr>
-              ) : (
-                filteredSortedSbhRows.map((row, idx) => (
-                  <tr key={`sbh-${row.commodity.kodeKomoditas}`} className="hover:bg-slate-50">
-                    <td className="sticky left-0 z-10 bg-white px-3 py-2 border-r border-slate-200">
-                      <div className="flex items-start gap-2">
-                        <span className="font-mono text-slate-400 tabular-nums w-5 shrink-0">
-                          {idx + 1}.
-                        </span>
-                        <div className="min-w-0">
-                          <div className="font-semibold text-slate-900 truncate max-w-[220px]">
-                            {row.commodity.namaKomoditas}
-                          </div>
-                          <div className="text-[11px] font-mono text-slate-500">
-                            {row.commodity.kodeKomoditas}
-                            {row.commodity.avgBobotSbh !== null
-                              ? ` · Bobot ${formatNumber(row.commodity.avgBobotSbh, 2)}%`
-                              : ` · Avg |Andil| ${formatNumber(row.commodity.avgAbsAndil, 4)}`}
-                          </div>
-                        </div>
-                      </div>
-                    </td>
-                    {jejer20Sbh.columns.map((col) => {
-                      const cell = row.cells[col.kodeKota];
-                      return (
-                        <td
-                          key={`sbh-${row.commodity.kodeKomoditas}-${col.kodeKota}`}
-                          className={`px-3 py-2 text-right border-r border-slate-100 font-mono tabular-nums whitespace-nowrap ${
-                            !cell
-                              ? 'bg-amber-200/70'
-                              : col.regionLevel === 'PROVINSI'
-                              ? 'bg-sky-50/30'
-                              : ''
-                          }`}
+                <tr>
+                  {jejerMatrix.columns.map((col) => {
+                    const sortKey = `region:${col.kodeKota}`;
+                    const isActiveSort = currentJejerSort?.key === sortKey;
+                    const defaultDir = jejerCategoryFilter === 'DEFLASI' ? 'asc' : 'desc';
+                    return (
+                      <th
+                        key={`jh-${col.kodeKota}`}
+                        className={`px-2.5 py-1.5 text-right font-bold border-b border-r border-slate-300 min-w-[108px] whitespace-nowrap transition-colors ${
+                          isActiveSort ? 'bg-amber-200 text-slate-950' : 'bg-amber-100 text-slate-900'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleJejerHeaderSort(sortKey, defaultDir)}
+                          className="inline-flex items-center justify-end gap-1.5 w-full hover:text-sky-900"
                         >
-                          {cell ? (
-                            <span
-                              className={`font-bold ${
-                                cell.andil > 0.000001
-                                  ? 'text-rose-700'
-                                  : cell.andil < -0.000001
-                                  ? 'text-emerald-700'
+                          <div className="text-right">
+                            <div className="font-mono text-xs">{col.displayCode}</div>
+                            <div className="text-[10px] font-semibold text-slate-600">
+                              {col.shortName}
+                            </div>
+                          </div>
+                          {renderSortIcon(currentJejerSort, sortKey)}
+                        </button>
+                      </th>
+                    );
+                  })}
+                </tr>
+              </thead>
+              <tbody>
+                {displayJejerRows.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={2 + jejerMatrix.columns.length}
+                      className="px-4 py-10 text-center text-slate-500"
+                    >
+                      Tidak ada komoditas untuk filter kategori ini pada {periodLabel}.
+                    </td>
+                  </tr>
+                ) : (
+                  displayJejerRows.map((row, rIdx) => {
+                    const isBoundary = showSplitBoundary && rIdx === firstInfIdx;
+                    return (
+                      <tr
+                        key={`jr-${row.direction}-${row.kodeKomoditas}`}
+                        className={`hover:bg-slate-50 ${
+                          isBoundary ? 'border-t-2 border-emerald-700' : 'border-t border-slate-200'
+                        }`}
+                      >
+                        <td className="sticky left-0 z-10 bg-white px-2.5 py-2 font-mono text-slate-700 border-r border-slate-200 whitespace-nowrap w-[116px] min-w-[116px]">
+                          {row.kodeKomoditas}
+                        </td>
+                        <td className="sticky left-[116px] z-10 bg-white px-3 py-2 font-semibold text-slate-900 border-r-2 border-slate-700 whitespace-nowrap">
+                          {row.namaKomoditas}
+                        </td>
+                        {jejerMatrix.columns.map((col) => {
+                          const cell = row.cells[col.kodeKota];
+                          const isAnchor = col.kodeKota === jejerMatrix.anchorCode;
+                          if (!cell) {
+                            return (
+                              <td
+                                key={`jc-${row.kodeKomoditas}-${col.kodeKota}`}
+                                title={`${row.namaKomoditas} tidak tersedia di paket SBH ${col.displayCode} (${col.shortName})`}
+                                className="px-2.5 py-2 text-right font-mono border-r border-slate-200 bg-amber-300/80 text-slate-700"
+                              >
+                                &nbsp;
+                              </td>
+                            );
+                          }
+                          return (
+                            <td
+                              key={`jc-${row.kodeKomoditas}-${col.kodeKota}`}
+                              className={`px-2.5 py-2 text-right font-mono tabular-nums border-r border-slate-200 whitespace-nowrap ${
+                                isAnchor ? 'font-bold bg-slate-50/80' : ''
+                              } ${
+                                cell.andil > 1e-6
+                                  ? 'text-rose-600'
+                                  : cell.andil < -1e-6
+                                  ? 'text-emerald-600'
                                   : 'text-slate-700'
                               }`}
                             >
-                              {formatAndil(cell.andil, 4)}
-                            </span>
-                          ) : (
-                            <span className="text-slate-600">—</span>
-                          )}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))
+                              {formatNumber(cell.andil, 4)}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* Sub-Tab 3: Tabel Jejer 20 Komoditas SBH */}
+      {activeSubTab === 'sbh20' && (
+        <section className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Tabel Jejer 20 Komoditas Andil Terbesar SBH ({indicatorLabel})
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Provinsi {activeProvName} &amp; Kab/Kota ({filteredSortedSbhRows.length} komoditas) · Basis:{' '}
+                <strong className="text-slate-700">{top20Sbh.basisLabel}</strong>
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {sbhSort && (
+                <button
+                  type="button"
+                  onClick={() => setSbhSort(null)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Reset</span>
+                </button>
               )}
-            </tbody>
-          </table>
-        </div>
-      </section>
+              <button
+                type="button"
+                onClick={() => setSbhModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <span>Atur 20 Komoditas SBH</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadJejerSbhPng}
+                disabled={filteredSortedSbhRows.length === 0}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+              >
+                <ImageDown className="h-3.5 w-3.5" />
+                <span>Download PNG</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportJejerSbh}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800 whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Export Excel (.xlsx)</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto max-h-[640px]">
+            <table className="min-w-full text-xs border-collapse">
+              <thead className="bg-slate-900 text-white sticky top-0 z-20">
+                <tr>
+                  <th className="sticky left-0 z-30 bg-slate-900 px-3 py-2.5 text-left font-bold border-r border-slate-700 min-w-[260px]">
+                    <button
+                      type="button"
+                      onClick={() => setSbhSort((prev) => toggleColumnSort(prev, 'nama', 'asc'))}
+                      className="inline-flex items-center justify-between gap-2 w-full hover:text-sky-200"
+                    >
+                      <span>Komoditas Andil Terbesar SBH</span>
+                      {renderSortIcon(sbhSort, 'nama')}
+                    </button>
+                  </th>
+                  {jejer20Sbh.columns.map((col) => {
+                    const sortKey = `region:${col.kodeKota}`;
+                    const defaultDir = jejerCategoryFilter === 'DEFLASI' ? 'asc' : 'desc';
+                    return (
+                      <th
+                        key={`sbh-col-${col.kodeKota}`}
+                        className={`px-3 py-2.5 text-right font-bold border-r border-slate-700 min-w-[116px] whitespace-nowrap ${
+                          col.regionLevel === 'PROVINSI' ? 'bg-sky-900' : ''
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSbhSort((prev) => toggleColumnSort(prev, sortKey, defaultDir))
+                          }
+                          className="inline-flex items-center justify-end gap-1.5 w-full hover:text-sky-200"
+                        >
+                          <div className="text-right">
+                            <div className="font-mono text-[11px] text-slate-300">
+                              {col.kodeKota === KALBAR_PROVINCE_CODE ? '6100' : col.kodeKota}
+                            </div>
+                            <div>{col.namaKota}</div>
+                          </div>
+                          {renderSortIcon(sbhSort, sortKey)}
+                        </button>
+                      </th>
+                    );
+                  })}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredSortedSbhRows.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={1 + jejer20Sbh.columns.length}
+                      className="px-4 py-8 text-center text-slate-500"
+                    >
+                      Tidak ada komoditas SBH pada {periodLabel}.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredSortedSbhRows.map((row, idx) => (
+                    <tr key={`sbh-${row.commodity.kodeKomoditas}`} className="hover:bg-slate-50">
+                      <td className="sticky left-0 z-10 bg-white px-3 py-2 border-r border-slate-200">
+                        <div className="flex items-start gap-2">
+                          <span className="font-mono text-slate-400 tabular-nums w-5 shrink-0">
+                            {idx + 1}.
+                          </span>
+                          <div className="min-w-0">
+                            <div className="font-semibold text-slate-900 truncate max-w-[220px]">
+                              {row.commodity.namaKomoditas}
+                            </div>
+                            <div className="text-[11px] font-mono text-slate-500">
+                              {row.commodity.kodeKomoditas}
+                              {row.commodity.avgBobotSbh !== null
+                                ? ` · Bobot ${formatNumber(row.commodity.avgBobotSbh, 2)}%`
+                                : ` · Avg |Andil| ${formatNumber(row.commodity.avgAbsAndil, 4)}`}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      {jejer20Sbh.columns.map((col) => {
+                        const cell = row.cells[col.kodeKota];
+                        return (
+                          <td
+                            key={`sbh-${row.commodity.kodeKomoditas}-${col.kodeKota}`}
+                            className={`px-3 py-2 text-right border-r border-slate-100 font-mono tabular-nums whitespace-nowrap ${
+                              !cell
+                                ? 'bg-amber-200/70'
+                                : col.regionLevel === 'PROVINSI'
+                                ? 'bg-slate-50/70'
+                                : ''
+                            }`}
+                          >
+                            {cell ? (
+                              <span
+                                className={`inline-block rounded px-1.5 py-0.5 font-bold ${
+                                  cell.andil > 1e-6
+                                    ? 'text-rose-600 bg-rose-50'
+                                    : cell.andil < -1e-6
+                                    ? 'text-emerald-600 bg-emerald-50'
+                                    : 'text-slate-600'
+                                }`}
+                              >
+                                {formatAndil(cell.andil, 4)}
+                              </span>
+                            ) : (
+                              <span className="text-slate-500">—</span>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
       {sbhModalOpen && (
         <SbhTop20Modal

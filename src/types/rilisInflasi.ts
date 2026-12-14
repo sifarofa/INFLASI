@@ -106,5 +106,7 @@ export interface RegionCoverageSummary {
 export interface GlobalRilisFilter {
   tahun: number;
   bulan: number;
+  wilayah: string;
   indicator: RilisIndicator;
 }
+

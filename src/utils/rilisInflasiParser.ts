@@ -365,6 +365,26 @@ function findHeaderCol(headers: string[], candidates: string[], exactFirst = tru
   return null;
 }
 
+export function isKalbarOrNasionalBenchmark(
+  r: Pick<RilisInflasiRecord, 'kodeKota' | 'provinsiKode' | 'regionLevel' | 'flag'>
+): boolean {
+  if (isKalbarRilisRegion(r)) return true;
+  return (r.regionLevel === 'NASIONAL' || r.kodeKota === '00') && r.flag === 0;
+}
+
+export function inferRilisUploadMode(
+  previews: ParsedSheetPreview[],
+  parsedRecords: RilisInflasiRecord[]
+): 'BASELINE' | 'BULANAN' {
+  const uniqueMonths = new Set(parsedRecords.map((r) => `${r.tahun}-${r.bulan}`));
+  if (uniqueMonths.size > 1 || previews.length > 1) return 'BASELINE';
+  const names = previews.map((p) => p.fileName.toLowerCase()).join(' ');
+  if (names.includes('gabungan') || names.includes('baseline') || names.includes('historis')) {
+    return 'BASELINE';
+  }
+  return 'BULANAN';
+}
+
 export function autoDetectRilisMapping(matrix: unknown[][]): {
   headerRowIndex: number;
   headers: string[];
@@ -399,20 +419,28 @@ export function autoDetectRilisMapping(matrix: unknown[][]): {
   const mapping: RilisColumnMapping = {
     tahun: findHeaderCol(nh, ['tahun', 'thn', 'year']),
     bulan: findHeaderCol(nh, ['bulan', 'bln', 'month', 'periode']),
-    kodeKota: findHeaderCol(nh, ['kode kota', 'kd kota', 'kdkota', 'kode wilayah', 'kdwil']),
-    namaKota: findHeaderCol(nh, ['nama kota', 'namakota', 'kab kota', 'kabupaten kota', 'nama wilayah', 'wilayah']),
+    kodeKota: findHeaderCol(nh, ['kode kota', 'kd kota', 'kdkota', 'kode wilayah', 'kdwil', 'kode kab']),
+    namaKota: findHeaderCol(nh, [
+      'nama kota',
+      'namakota',
+      'kab kota',
+      'kabupaten kota',
+      'nama wilayah',
+      'wilayah',
+      'daerah',
+    ]),
     provinsiNama: findHeaderCol(nh, ['provinsi', 'nama provinsi', 'propinsi']),
-    kodeKomoditas: findHeaderCol(nh, ['kode komoditas', 'kode', 'kd komoditas', 'kodekom']),
-    namaKomoditas: findHeaderCol(nh, ['nama komoditas', 'komoditas', 'nama', 'uraian']),
+    kodeKomoditas: findHeaderCol(nh, ['kode komoditas', 'kode', 'kd komoditas', 'kodekom', 'kdkom']),
+    namaKomoditas: findHeaderCol(nh, ['nama komoditas', 'komoditas', 'nama', 'uraian', 'namakom']),
     flag: findHeaderCol(nh, ['flag', 'level', 'kode level']),
     kelompokNama: findHeaderCol(nh, ['kelompok pengeluaran', 'kelompok', 'nama kelompok']),
     nk: findHeaderCol(nh, ['nk', 'nilai konsumsi', 'nk0']),
     bobotSbh: findHeaderCol(nh, ['bobot sbh', 'bobot', 'timbangan', 'weight']),
     ihk: findHeaderCol(nh, ['ihk', 'indeks']),
-    infMom: findHeaderCol(nh, ['inflasi mtm', 'inf mom', 'inf mtm', 'inflasi mom', 'mtm']),
+    infMom: findHeaderCol(nh, ['inflasi mtm', 'inf mom', 'inf mtm', 'inflasi mom', 'mtm', 'mom', 'inflasi']),
     infYtd: findHeaderCol(nh, ['inflasi ytd', 'inf ytd', 'ytd']),
     infYoy: findHeaderCol(nh, ['inflasi yoy', 'inf yoy', 'yoy']),
-    andilMom: findHeaderCol(nh, ['andil mtm', 'andil mom']),
+    andilMom: findHeaderCol(nh, ['andil mtm', 'andil mom', 'andil']),
     andilYtd: findHeaderCol(nh, ['andil ytd']),
     andilYoy: findHeaderCol(nh, ['andil yoy']),
   };
@@ -568,8 +596,6 @@ export function parseSheetsWithMapping(previews: ParsedSheetPreview[]): RilisInf
       if (!rawKodeKota && !rawNamaKota) continue;
 
       const regionMeta = normalizeRilisRegionCode(rawKodeKota || rawNamaKota, rawNamaKota || rawKodeKota);
-      if (!isKalbarRilisRegion(regionMeta)) continue;
-
       const explicitProv = m.provinsiNama !== null ? String(row[m.provinsiNama] ?? '').trim().toUpperCase() : '';
       if (explicitProv) {
         regionMeta.provinsiNama = explicitProv.replace(/^PROV(INSI)?\.?\s*/i, '').trim();
@@ -582,6 +608,8 @@ export function parseSheetsWithMapping(previews: ParsedSheetPreview[]): RilisInf
       const rawFlag = m.flag !== null ? row[m.flag] : undefined;
       const rawKelompok = m.kelompokNama !== null ? String(row[m.kelompokNama] ?? '').trim() : undefined;
       const commMeta = normalizeRilisCommodity(rawKodeKom || rawNamaKom, rawNamaKom || rawKodeKom, rawFlag, rawKelompok);
+
+      if (!isKalbarOrNasionalBenchmark({ ...regionMeta, flag: commMeta.flag })) continue;
 
       const nkVal = m.nk !== null ? parseFlexibleNumber(row[m.nk]) : null;
       const bobotVal = m.bobotSbh !== null ? parseFlexibleNumber(row[m.bobotSbh]) : null;

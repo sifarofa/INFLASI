@@ -13,6 +13,7 @@ export function exportTableToXlsx(params: {
   colWidths?: number[];
 }): void {
   const wb = XLSX.utils.book_new();
+  const headerRowOffset = params.subtitle ? 3 : 2;
   const aoa: unknown[][] = [
     [params.title],
     ...(params.subtitle ? [[params.subtitle]] : []),
@@ -24,6 +25,26 @@ export function exportTableToXlsx(params: {
   ];
 
   const ws = XLSX.utils.aoa_to_sheet(aoa);
+
+  // Apply Indonesian 2-digit decimal number format (#,##0.00) to decimal metrics
+  // and integer format (#,##0) to rank/frequency columns.
+  const integerHeaderPattern = /^(no|peringkat|rank|total|frek|bulan unik)/i;
+  const isIntegerCol = params.headers.map((h) => integerHeaderPattern.test(h.trim()));
+
+  for (let rIdx = 0; rIdx < params.rows.length; rIdx++) {
+    const excelRow = headerRowOffset + 1 + rIdx;
+    const row = params.rows[rIdx];
+    for (let cIdx = 0; cIdx < row.length; cIdx++) {
+      const val = row[cIdx];
+      if (typeof val !== 'number' || !Number.isFinite(val)) continue;
+      const addr = XLSX.utils.encode_cell({ r: excelRow, c: cIdx });
+      const cell = ws[addr];
+      if (!cell) continue;
+      cell.t = 'n';
+      cell.z = isIntegerCol[cIdx] && Number.isInteger(val) ? '#,##0' : '#,##0.00';
+    }
+  }
+
   if (params.colWidths && params.colWidths.length > 0) {
     ws['!cols'] = params.colWidths.map((wch) => ({ wch }));
   } else {
@@ -57,9 +78,13 @@ export async function downloadSvgChartAsPng(params: {
   if (!svgElement) return;
 
   const rect = svgElement.getBoundingClientRect();
-  const viewBox = svgElement.viewBox.baseVal;
-  const svgWidth = viewBox && viewBox.width > 0 ? viewBox.width : rect.width || 900;
-  const svgHeight = viewBox && viewBox.height > 0 ? viewBox.height : rect.height || 420;
+  const viewBox = svgElement.viewBox?.baseVal;
+  const attrW = Number(svgElement.getAttribute('width')) || 0;
+  const attrH = Number(svgElement.getAttribute('height')) || 0;
+  const svgWidth =
+    viewBox && viewBox.width > 0 ? viewBox.width : rect.width > 0 ? rect.width : attrW || 900;
+  const svgHeight =
+    viewBox && viewBox.height > 0 ? viewBox.height : rect.height > 0 ? rect.height : attrH || 360;
 
   const scale = 2.5;
   const padX = 36;
@@ -72,6 +97,9 @@ export async function downloadSvgChartAsPng(params: {
   clonedSvg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
   clonedSvg.setAttribute('width', String(svgWidth));
   clonedSvg.setAttribute('height', String(svgHeight));
+  if (!clonedSvg.getAttribute('viewBox')) {
+    clonedSvg.setAttribute('viewBox', `0 0 ${svgWidth} ${svgHeight}`);
+  }
 
   const svgXml = new XMLSerializer().serializeToString(clonedSvg);
   const svgBlob = new Blob([svgXml], { type: 'image/svg+xml;charset=utf-8' });
@@ -138,6 +166,25 @@ export async function downloadSvgChartAsPng(params: {
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+export async function downloadChartContainerAsPng(params: {
+  containerElement: HTMLElement | null;
+  fileName: string;
+  title: string;
+  subtitle?: string;
+}): Promise<void> {
+  const { containerElement, fileName, title, subtitle } = params;
+  if (!containerElement) return;
+  const svgEl =
+    (containerElement.querySelector('svg.recharts-surface') as SVGSVGElement | null) ??
+    (containerElement.querySelector('svg') as SVGSVGElement | null);
+  await downloadSvgChartAsPng({
+    svgElement: svgEl,
+    fileName,
+    title,
+    subtitle,
+  });
 }
 
 export interface PngTableColumn {

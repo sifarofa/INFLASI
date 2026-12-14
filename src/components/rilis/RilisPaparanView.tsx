@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
+  Database,
   FileSpreadsheet,
   Globe2,
   Loader2,
@@ -18,9 +19,11 @@ import type {
 import { BULAN_OPTIONS } from '../../data/regions';
 import { isSupabaseConfigured, type SupabaseConnectionStatus } from '../../lib/supabase';
 import {
-  computeCoverageMatrix,
+  formatShortBulanTahun,
+  inferRilisUploadMode,
   inspectRilisFiles,
-  isKalbarRilisRegion,
+  isKalbarOrNasionalBenchmark,
+  KALBAR_PROVINCE_CODE,
   mergeRilisRecords,
   parseSheetsWithMapping,
 } from '../../utils/rilisInflasiParser';
@@ -33,8 +36,11 @@ import {
   saveRilisDatabaseToIndexedDB,
   saveRilisDatabaseToSupabase,
 } from '../../utils/rilisInflasiStorage';
-import { getAvailablePeriods } from '../../utils/rilisInflasiAnalytics';
-import { DatabaseManagerPanel } from './DatabaseManagerPanel';
+import {
+  getAvailablePeriods,
+  getKalbarRegionsInDatabase,
+} from '../../utils/rilisInflasiAnalytics';
+import { KelolaDataModal } from './KelolaDataModal';
 import { ColumnMapperModal } from './ColumnMapperModal';
 import { BrsTabView } from './BrsTabView';
 import { LintasWilayahTabView } from './LintasWilayahTabView';
@@ -48,6 +54,15 @@ const SAMPLE_BPS_PUSAT_URL = '/assets/aistudio/Angka_Sementara_26_Oktober__2026_
 const SAMPLE_LK_GABUNGAN_URL = '/assets/aistudio/LK_Gabungan_6100_472a956f.csv';
 const SAMPLE_LK_BULANAN_URL = '/assets/aistudio/LK_Bulanan_6100_f97d476f.csv';
 
+const DEFAULT_KALBAR_REGIONS = [
+  { kodeKota: KALBAR_PROVINCE_CODE, namaKota: 'PROV KALIMANTAN BARAT' },
+  { kodeKota: '6106', namaKota: 'KAB KETAPANG' },
+  { kodeKota: '6107', namaKota: 'KAB SINTANG' },
+  { kodeKota: '6111', namaKota: 'KAB KAYONG UTARA' },
+  { kodeKota: '6171', namaKota: 'KOTA PONTIANAK' },
+  { kodeKota: '6172', namaKota: 'KOTA SINGKAWANG' },
+];
+
 export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
   connectionStatus,
 }) => {
@@ -55,21 +70,22 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
   const [isRestoring, setIsRestoring] = useState<boolean>(true);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [kelolaOpen, setKelolaOpen] = useState<boolean>(false);
 
   const [subTab, setSubTab] = useState<RilisSubTab>('brs');
   const [filter, setFilter] = useState<GlobalRilisFilter>({
     tahun: 2026,
     bulan: 10,
+    wilayah: KALBAR_PROVINCE_CODE,
     indicator: 'YOY',
   });
 
-  // Column Mapper Modal State
+  // Fallback Column Mapper Modal State (only if an unmapped custom Excel is uploaded)
   const [mapperSession, setMapperSession] = useState<{
     mode: RilisUploadMode;
     previews: ParsedSheetPreview[];
   } | null>(null);
   const [isImporting, setIsImporting] = useState<boolean>(false);
-  const [importNotice, setImportNotice] = useState<string | null>(null);
 
   // Restore from IndexedDB + Supabase on mount
   useEffect(() => {
@@ -80,16 +96,16 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
 
       let effectiveLocal: RilisDatabaseState | null = local;
       if (local && local.records.length > 0) {
-        const kalbarOnly = local.records.filter(isKalbarRilisRegion);
+        const sanitized = local.records.filter(isKalbarOrNasionalBenchmark);
         const sanitizedLocal: RilisDatabaseState =
-          kalbarOnly.length !== local.records.length
+          sanitized.length !== local.records.length
             ? {
                 ...local,
                 updatedAt: new Date().toISOString(),
-                records: kalbarOnly,
+                records: sanitized,
               }
             : local;
-        if (kalbarOnly.length !== local.records.length) {
+        if (sanitized.length !== local.records.length) {
           await saveRilisDatabaseToIndexedDB(sanitizedLocal);
         }
         effectiveLocal = sanitizedLocal;
@@ -114,17 +130,17 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
           const remote = await fetchRilisDatabaseFromSupabase();
           if (!active) return;
           if (remote.status === 'FOUND') {
-            const remoteKalbar = remote.state.records.filter(isKalbarRilisRegion);
+            const remoteSanitized = remote.state.records.filter(isKalbarOrNasionalBenchmark);
             const sanitizedRemote =
-              remoteKalbar.length !== remote.state.records.length
+              remoteSanitized.length !== remote.state.records.length
                 ? {
                     ...remote.state,
                     updatedAt: new Date().toISOString(),
-                    records: remoteKalbar,
+                    records: remoteSanitized,
                   }
                 : remote.state;
 
-            if (remoteKalbar.length !== remote.state.records.length) {
+            if (remoteSanitized.length !== remote.state.records.length) {
               await saveRilisDatabaseToSupabase(sanitizedRemote);
             }
 
@@ -194,14 +210,35 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
     }
   }, []);
 
-  const coverage = useMemo(
-    () => computeCoverageMatrix(dbState.records),
-    [dbState.records]
-  );
-
   const availablePeriods = useMemo(
     () => getAvailablePeriods(dbState.records),
     [dbState.records]
+  );
+
+  const kalbarRegions = useMemo(
+    () => getKalbarRegionsInDatabase(dbState.records),
+    [dbState.records]
+  );
+
+  const wilayahOptions = useMemo(
+    () => (kalbarRegions.length > 0 ? kalbarRegions : DEFAULT_KALBAR_REGIONS),
+    [kalbarRegions]
+  );
+
+  const activeWilayah = useMemo(() => {
+    if (wilayahOptions.some((w) => w.kodeKota === filter.wilayah)) {
+      return filter.wilayah;
+    }
+    return (
+      wilayahOptions.find((w) => w.kodeKota === KALBAR_PROVINCE_CODE)?.kodeKota ??
+      wilayahOptions[0]?.kodeKota ??
+      KALBAR_PROVINCE_CODE
+    );
+  }, [wilayahOptions, filter.wilayah]);
+
+  const effectiveFilter = useMemo<GlobalRilisFilter>(
+    () => ({ ...filter, wilayah: activeWilayah }),
+    [filter, activeWilayah]
   );
 
   const availableYears = useMemo(() => {
@@ -214,30 +251,37 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
     return Array.from(set).sort((a, b) => b - a);
   }, [availablePeriods]);
 
-  const handleConfirmImport = async () => {
-    if (!mapperSession) return;
-    setIsImporting(true);
-    setImportNotice(null);
-    try {
-      const incoming = parseSheetsWithMapping(mapperSession.previews);
+  const dataStatusBadge = useMemo(() => {
+    if (availablePeriods.length === 0) return 'Belum Ada Data';
+    const newest = availablePeriods[0];
+    const oldest = availablePeriods[availablePeriods.length - 1];
+    const minStr = formatShortBulanTahun(oldest.tahun, oldest.bulan);
+    const maxStr = formatShortBulanTahun(newest.tahun, newest.bulan);
+    return minStr === maxStr ? `Data: ${maxStr}` : `Data: ${minStr} – ${maxStr}`;
+  }, [availablePeriods]);
+
+  const commitImportedRecords = useCallback(
+    async (
+      incoming: ReturnType<typeof parseSheetsWithMapping>,
+      mode: RilisUploadMode,
+      fileNames: string[]
+    ) => {
       if (incoming.length === 0) {
         throw new Error(
-          'Tidak ditemukan baris data Provinsi Kalimantan Barat (61 / 61xx) setelah pemetaan kolom diterapkan.'
+          'Tidak ditemukan baris data Provinsi Kalimantan Barat (6100) atau Kab/Kota Kalbar (61xx) pada file tersebut.'
         );
       }
+
       const { merged, insertedCount, overwrittenCount, periodsCovered } = mergeRilisRecords(
         dbState.records,
         incoming
       );
 
-      const uniqueFiles = Array.from(
-        new Set(mapperSession.previews.map((p) => p.fileName))
-      );
       const logItem: RilisUploadLogItem = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         uploadedAt: new Date().toISOString(),
-        mode: mapperSession.mode,
-        fileNames: uniqueFiles,
+        mode,
+        fileNames,
         totalRowsImported: incoming.length,
         insertedCount,
         overwrittenCount,
@@ -261,11 +305,31 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
         }
       }
 
-      setImportNotice(
-        `Berhasil mengimpor ${incoming.length.toLocaleString('id-ID')} baris (${insertedCount.toLocaleString(
-          'id-ID'
-        )} baru, ${overwrittenCount.toLocaleString('id-ID')} diperbarui/ditimpa).`
-      );
+      return {
+        totalRows: incoming.length,
+        insertedCount,
+        overwrittenCount,
+        mode,
+        periodsCovered,
+      };
+    },
+    [dbState, persistState]
+  );
+
+  const handleAutoImportPreviews = async (previews: ParsedSheetPreview[]) => {
+    const incoming = parseSheetsWithMapping(previews);
+    const mode = inferRilisUploadMode(previews, incoming);
+    const uniqueFiles = Array.from(new Set(previews.map((p) => p.fileName)));
+    return commitImportedRecords(incoming, mode, uniqueFiles);
+  };
+
+  const handleConfirmManualMapping = async () => {
+    if (!mapperSession) return;
+    setIsImporting(true);
+    try {
+      const incoming = parseSheetsWithMapping(mapperSession.previews);
+      const uniqueFiles = Array.from(new Set(mapperSession.previews.map((p) => p.fileName)));
+      await commitImportedRecords(incoming, mapperSession.mode, uniqueFiles);
       setMapperSession(null);
     } finally {
       setIsImporting(false);
@@ -273,7 +337,6 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
   };
 
   const handleLoadSampleDataset = async (kind: 'ALL_SAMPLES' | 'BPS_PUSAT_OKT2026') => {
-    setImportNotice(null);
     const items: Array<{ text: string; fileName: string }> = [];
 
     if (kind === 'BPS_PUSAT_OKT2026' || kind === 'ALL_SAMPLES') {
@@ -306,38 +369,10 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
 
     const previews = await inspectRilisFiles(items);
     const incoming = parseSheetsWithMapping(previews);
-    const { merged, insertedCount, overwrittenCount, periodsCovered } = mergeRilisRecords(
-      dbState.records,
-      incoming
-    );
-
-    const logItem: RilisUploadLogItem = {
-      id: `${Date.now()}-sample`,
-      uploadedAt: new Date().toISOString(),
-      mode: kind === 'BPS_PUSAT_OKT2026' ? 'BULANAN' : 'BASELINE',
-      fileNames: items.map((i) => i.fileName),
-      totalRowsImported: incoming.length,
-      insertedCount,
-      overwrittenCount,
-      periodsCovered,
-    };
-
-    const nextState: RilisDatabaseState = {
-      ...dbState,
-      updatedAt: new Date().toISOString(),
-      records: merged,
-      uploadLogs: [logItem, ...dbState.uploadLogs].slice(0, 30),
-    };
-
-    await persistState(nextState);
-    const latest = getAvailablePeriods(merged)[0];
-    if (latest) {
-      setFilter((prev) => ({ ...prev, tahun: latest.tahun, bulan: latest.bulan }));
-    }
-    setImportNotice(
-      `Sampel berhasil dimuat: ${incoming.length.toLocaleString('id-ID')} baris diproses (${insertedCount.toLocaleString(
-        'id-ID'
-      )} baru, ${overwrittenCount.toLocaleString('id-ID')} diperbarui).`
+    await commitImportedRecords(
+      incoming,
+      kind === 'BPS_PUSAT_OKT2026' ? 'BULANAN' : 'BASELINE',
+      items.map((i) => i.fileName)
     );
   };
 
@@ -361,6 +396,18 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
     }
   };
 
+  const handleRestoreBackupJson = async (restored: RilisDatabaseState) => {
+    await persistState(restored);
+    const periods = getAvailablePeriods(restored.records);
+    if (periods[0]) {
+      setFilter((prev) => ({
+        ...prev,
+        tahun: periods[0].tahun,
+        bulan: periods[0].bulan,
+      }));
+    }
+  };
+
   const handleClearDatabase = async () => {
     const empty = createEmptyRilisDatabaseState();
     setDbState(empty);
@@ -375,7 +422,6 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
         setIsSyncing(false);
       }
     }
-    setImportNotice(null);
   };
 
   const handleSaveLockedSbhCodes = async (codes: string[]) => {
@@ -390,246 +436,280 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
   const hasDataForActivePeriod = useMemo(
     () =>
       dbState.records.some(
-        (r) => r.tahun === filter.tahun && r.bulan === filter.bulan
+        (r) => r.tahun === effectiveFilter.tahun && r.bulan === effectiveFilter.bulan
       ),
-    [dbState.records, filter.tahun, filter.bulan]
+    [dbState.records, effectiveFilter.tahun, effectiveFilter.bulan]
   );
 
   return (
-    <div className="space-y-5">
-      {/* Page Title */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-extrabold tracking-tight text-slate-900">
-            Rilis & Paparan Inflasi
+    <div className="-mx-3 sm:-mx-5 -mt-5 min-h-[calc(100vh-3.5rem)] bg-slate-50 flex flex-col">
+      {/* Thin Top Navigation Bar (h-14) */}
+      <div className="bg-white border-b border-slate-200 px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-6 min-w-0">
+          <h1 className="text-sm sm:text-base font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+            Monitoring Inflasi IHK Kalbar (6100)
           </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Pusat data LK Gabungan & Rilis Bulanan BPS untuk Berita Resmi Statistik (BRS), Analisis Lintas Wilayah, dan Paparan Angka Kalbar.
-          </p>
-        </div>
-      </div>
 
-      {/* 1. Panel Kelola Database Inflasi */}
-      <DatabaseManagerPanel
-        dbState={dbState}
-        coverage={coverage}
-        connectionStatus={connectionStatus}
-        isSyncing={isSyncing}
-        syncError={syncError}
-        onStartMapping={(mode, previews) => setMapperSession({ mode, previews })}
-        onLoadSampleDataset={handleLoadSampleDataset}
-        onDeletePeriod={handleDeletePeriod}
-        onClearDatabase={handleClearDatabase}
-      />
-
-      {importNotice && (
-        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900 flex items-center justify-between gap-2">
-          <span>{importNotice}</span>
-          <button
-            type="button"
-            onClick={() => setImportNotice(null)}
-            className="text-emerald-700 hover:text-emerald-900 font-bold"
-          >
-            ×
-          </button>
-        </div>
-      )}
-
-      {/* Global Filter Bar (Tahun, Bulan, Switch MtM / YoY) + Sub-Menu Tabs */}
-      <div className="rounded-lg border border-slate-200 bg-white p-3.5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          {/* Sub-Menu Tabs */}
-          <div className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
-            <button
-              type="button"
-              onClick={() => setSubTab('brs')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap ${
-                subTab === 'brs'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <FileSpreadsheet className="h-3.5 w-3.5 text-sky-700" />
-              <span>BRS (Berita Resmi Statistik)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('lintas_wilayah')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap ${
-                subTab === 'lintas_wilayah'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Globe2 className="h-3.5 w-3.5 text-sky-700" />
-              <span>Analisis Lintas Wilayah</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('paparan')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap ${
-                subTab === 'paparan'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Presentation className="h-3.5 w-3.5 text-sky-700" />
-              <span>Paparan Angka Kalbar</span>
-            </button>
-          </div>
-
-          {/* Global Filter Controls: Tahun, Bulan, Switch MtM / YoY */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="flex items-center gap-1.5">
-              <label htmlFor="rilis-tahun" className="text-xs font-semibold text-slate-600">
-                Tahun:
-              </label>
-              <select
-                id="rilis-tahun"
-                value={filter.tahun}
-                onChange={(e) =>
-                  setFilter((prev) => ({ ...prev, tahun: Number(e.target.value) }))
-                }
-                className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono font-bold text-slate-900 focus:border-slate-900 focus:outline-none"
-              >
-                {availableYears.map((y) => (
-                  <option key={y} value={y}>
-                    {y}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <label htmlFor="rilis-bulan" className="text-xs font-semibold text-slate-600">
-                Bulan:
-              </label>
-              <select
-                id="rilis-bulan"
-                value={filter.bulan}
-                onChange={(e) =>
-                  setFilter((prev) => ({ ...prev, bulan: Number(e.target.value) }))
-                }
-                className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900 focus:border-slate-900 focus:outline-none"
-              >
-                {BULAN_OPTIONS.map((b) => (
-                  <option key={b.value} value={b.value}>
-                    {b.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="inline-flex items-center rounded-lg bg-slate-100 p-1" role="group" aria-label="Indikator Global">
-              {(['MOM', 'YOY'] as RilisIndicator[]).map((ind) => (
-                <button
-                  key={ind}
-                  type="button"
-                  onClick={() => setFilter((prev) => ({ ...prev, indicator: ind }))}
-                  className={`rounded-md px-3 py-1 text-xs font-bold transition-colors whitespace-nowrap ${
-                    filter.indicator === ind
-                      ? 'bg-sky-700 text-white shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {ind === 'MOM' ? 'MtM (Bulan ke Bulan)' : 'YoY (Tahun ke Tahun)'}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* Quick Period Chips from DB */}
-        {availablePeriods.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 text-xs">
-            <span className="text-slate-500 font-medium mr-1">Periode di Database:</span>
-            {availablePeriods.slice(0, 14).map((p) => {
-              const active = p.tahun === filter.tahun && p.bulan === filter.bulan;
+          {/* Primary Menu: BRS | Lintas Wilayah | Paparan Kalbar */}
+          <nav className="hidden md:flex items-center gap-1" aria-label="Menu Rilis Inflasi">
+            {(
+              [
+                { id: 'brs', label: 'BRS', icon: FileSpreadsheet },
+                { id: 'lintas_wilayah', label: 'Lintas Wilayah', icon: Globe2 },
+                { id: 'paparan', label: 'Paparan Kalbar', icon: Presentation },
+              ] as const
+            ).map((item) => {
+              const Icon = item.icon;
+              const active = subTab === item.id;
               return (
                 <button
-                  key={`qf-${p.tahun}-${p.bulan}`}
+                  key={item.id}
                   type="button"
-                  onClick={() =>
-                    setFilter((prev) => ({ ...prev, tahun: p.tahun, bulan: p.bulan }))
-                  }
-                  className={`rounded px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+                  onClick={() => setSubTab(item.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
                     active
-                      ? 'bg-sky-700 text-white'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                   }`}
                 >
-                  {p.label}
+                  <Icon className={`h-3.5 w-3.5 ${active ? 'text-sky-300' : 'text-slate-400'}`} />
+                  <span>{item.label}</span>
                 </button>
               );
             })}
-            {availablePeriods.length > 14 && (
-              <span className="text-[11px] text-slate-400">
-                +{availablePeriods.length - 14} periode lainnya (pilih via Tahun & Bulan)
-              </span>
-            )}
+          </nav>
+        </div>
+
+        {/* Right: Single Compact Kelola Data Button + Small Data Status Badge */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          <span
+            className={`hidden sm:inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold font-mono tabular-nums whitespace-nowrap ${
+              availablePeriods.length > 0
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                : 'border-slate-200 bg-slate-100 text-slate-500'
+            }`}
+          >
+            {isSyncing && <Loader2 className="h-3 w-3 animate-spin text-sky-700" />}
+            <span>{dataStatusBadge}</span>
+          </span>
+
+          <button
+            type="button"
+            onClick={() => setKelolaOpen(true)}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-900 shadow-xs hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Database className="h-3.5 w-3.5 text-sky-700" />
+            <span>Kelola Data</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Mobile Primary Menu Strip */}
+      <div className="md:hidden bg-white border-b border-slate-200 px-4 py-2 flex items-center gap-1.5 overflow-x-auto">
+        {(
+          [
+            { id: 'brs', label: 'BRS' },
+            { id: 'lintas_wilayah', label: 'Lintas Wilayah' },
+            { id: 'paparan', label: 'Paparan Kalbar' },
+          ] as const
+        ).map((item) => (
+          <button
+            key={`mob-${item.id}`}
+            type="button"
+            onClick={() => setSubTab(item.id)}
+            className={`rounded-lg px-3 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 ${
+              subTab === item.id
+                ? 'bg-slate-900 text-white'
+                : 'bg-slate-100 text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {/* 1-Row Global Filter Toolbar: [Tahun ▼] [Bulan ▼] [Wilayah ▼] + [MtM | YoY] */}
+      <div className="bg-white border-b border-slate-200 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center gap-1.5">
+            <label htmlFor="rilis-tahun" className="text-xs font-semibold text-slate-500">
+              Tahun
+            </label>
+            <select
+              id="rilis-tahun"
+              value={effectiveFilter.tahun}
+              onChange={(e) =>
+                setFilter((prev) => ({ ...prev, tahun: Number(e.target.value) }))
+              }
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-mono font-bold text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
+            >
+              {availableYears.map((y) => (
+                <option key={y} value={y}>
+                  {y}
+                </option>
+              ))}
+            </select>
           </div>
-        )}
+
+          <div className="flex items-center gap-1.5">
+            <label htmlFor="rilis-bulan" className="text-xs font-semibold text-slate-500">
+              Bulan
+            </label>
+            <select
+              id="rilis-bulan"
+              value={effectiveFilter.bulan}
+              onChange={(e) =>
+                setFilter((prev) => ({ ...prev, bulan: Number(e.target.value) }))
+              }
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
+            >
+              {BULAN_OPTIONS.map((b) => (
+                <option key={b.value} value={b.value}>
+                  {b.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <label htmlFor="rilis-wilayah" className="text-xs font-semibold text-slate-500">
+              Wilayah
+            </label>
+            <select
+              id="rilis-wilayah"
+              value={activeWilayah}
+              onChange={(e) =>
+                setFilter((prev) => ({ ...prev, wilayah: e.target.value }))
+              }
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none max-w-[230px]"
+            >
+              {wilayahOptions.map((w) => (
+                <option key={w.kodeKota} value={w.kodeKota}>
+                  {w.kodeKota === KALBAR_PROVINCE_CODE ? '6100' : w.kodeKota} — {w.namaKota}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Segmented Switch [MtM | YoY] */}
+        <div
+          className="inline-flex items-center rounded-lg bg-slate-100 p-1 shrink-0"
+          role="group"
+          aria-label="Indikator Inflasi"
+        >
+          {(['MOM', 'YOY'] as RilisIndicator[]).map((ind) => (
+            <button
+              key={ind}
+              type="button"
+              onClick={() => setFilter((prev) => ({ ...prev, indicator: ind }))}
+              className={`rounded-md px-3.5 py-1 text-xs font-bold transition-colors whitespace-nowrap ${
+                effectiveFilter.indicator === ind
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {ind === 'MOM' ? 'MtM' : 'YoY'}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Main Content Area */}
-      {isRestoring ? (
-        <div className="rounded-lg border border-slate-200 bg-white p-12 flex flex-col items-center justify-center gap-3 text-xs text-slate-600">
-          <Loader2 className="h-6 w-6 animate-spin text-sky-700" />
-          <span>Memulihkan database Rilis & Paparan Inflasi...</span>
-        </div>
-      ) : dbState.records.length === 0 ? (
-        <div className="rounded-lg border border-slate-200 bg-white p-10 text-center space-y-3">
-          <BarChart3 className="h-8 w-8 text-slate-400 mx-auto" />
-          <div className="text-sm font-bold text-slate-900">
-            Database Rilis & Paparan Inflasi Masih Kosong
+      <div className="flex-1 px-4 sm:px-6 py-5">
+        {isRestoring ? (
+          <div className="rounded-xl border border-slate-200 bg-white p-14 shadow-xs flex flex-col items-center justify-center gap-3 text-xs text-slate-600">
+            <Loader2 className="h-6 w-6 animate-spin text-sky-700" />
+            <span>Memulihkan database Rilis &amp; Paparan Inflasi...</span>
           </div>
-          <p className="text-xs text-slate-600 max-w-lg mx-auto leading-relaxed">
-            Gunakan panel <strong>Kelola Database Inflasi</strong> di atas untuk mengunggah file{' '}
-            <strong>LK Gabungan (Jan 2024 – Okt 2026)</strong>, file{' '}
-            <strong>Rilis Bulanan BPS Pusat</strong> (otomatis disaring khusus Prov. Kalbar & Kab/Kota di Kalbar), atau klik tombol{' '}
-            <strong>Muat Rilis BPS Pusat Okt 2026 (Filter Kalbar)</strong> untuk mencoba langsung seluruh tabel BRS, Lintas Wilayah, dan Paparan Kalbar.
-          </p>
-        </div>
-      ) : !hasDataForActivePeriod && subTab !== 'paparan' ? (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 p-6 text-center space-y-3">
-          <div className="text-xs font-bold text-amber-950">
-            Periode {BULAN_OPTIONS.find((b) => b.value === filter.bulan)?.label} {filter.tahun} belum tersedia di database.
-          </div>
-          {availablePeriods.length > 0 && (
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              {availablePeriods.slice(0, 6).map((p) => (
-                <button
-                  key={`jump-${p.tahun}-${p.bulan}`}
-                  type="button"
-                  onClick={() =>
-                    setFilter((prev) => ({ ...prev, tahun: p.tahun, bulan: p.bulan }))
-                  }
-                  className="rounded-md bg-amber-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-950"
-                >
-                  Buka {p.label}
-                </button>
-              ))}
+        ) : dbState.records.length === 0 ? (
+          <div className="rounded-xl border border-slate-200 bg-white p-12 shadow-xs text-center space-y-4">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-slate-100 text-slate-500">
+              <BarChart3 className="h-6 w-6" />
             </div>
-          )}
-        </div>
-      ) : (
-        <>
-          {subTab === 'brs' && <BrsTabView records={dbState.records} filter={filter} />}
-          {subTab === 'lintas_wilayah' && (
-            <LintasWilayahTabView
-              records={dbState.records}
-              filter={filter}
-              lockedSbhCodes={dbState.lockedSbhCodes}
-              onSaveLockedSbhCodes={handleSaveLockedSbhCodes}
-            />
-          )}
-          {subTab === 'paparan' && (
-            <PaparanKalbarTabView records={dbState.records} filter={filter} />
-          )}
-        </>
-      )}
+            <div className="space-y-1.5">
+              <h2 className="text-base font-bold text-slate-900">
+                Belum Ada Data Rilis Inflasi
+              </h2>
+              <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+                Unggah file <strong>LK Gabungan</strong> atau <strong>Rilis Bulanan BPS</strong> melalui tombol{' '}
+                <strong>Kelola Data</strong> di pojok kanan atas untuk mulai menampilkan BRS, Lintas Wilayah, dan Paparan Kalbar.
+              </p>
+            </div>
+            <div>
+              <button
+                type="button"
+                onClick={() => setKelolaOpen(true)}
+                className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 transition-colors"
+              >
+                <Database className="h-3.5 w-3.5" />
+                <span>Buka Kelola Data</span>
+              </button>
+            </div>
+          </div>
+        ) : !hasDataForActivePeriod && subTab !== 'paparan' ? (
+          <div className="rounded-xl border border-amber-200 bg-white p-8 shadow-xs text-center space-y-3">
+            <div className="text-sm font-bold text-slate-900">
+              Periode {BULAN_OPTIONS.find((b) => b.value === effectiveFilter.bulan)?.label}{' '}
+              {effectiveFilter.tahun} belum tersedia di database
+            </div>
+            <p className="text-xs text-slate-500">
+              Pilih periode yang sudah tersedia di bawah ini atau unggah rilis bulan tersebut lewat Kelola Data.
+            </p>
+            {availablePeriods.length > 0 && (
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                {availablePeriods.slice(0, 6).map((p) => (
+                  <button
+                    key={`jump-${p.tahun}-${p.bulan}`}
+                    type="button"
+                    onClick={() =>
+                      setFilter((prev) => ({ ...prev, tahun: p.tahun, bulan: p.bulan }))
+                    }
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100"
+                  >
+                    Buka {p.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <>
+            {subTab === 'brs' && (
+              <BrsTabView records={dbState.records} filter={effectiveFilter} />
+            )}
+            {subTab === 'lintas_wilayah' && (
+              <LintasWilayahTabView
+                records={dbState.records}
+                filter={effectiveFilter}
+                lockedSbhCodes={dbState.lockedSbhCodes}
+                onSaveLockedSbhCodes={handleSaveLockedSbhCodes}
+              />
+            )}
+            {subTab === 'paparan' && (
+              <PaparanKalbarTabView records={dbState.records} filter={effectiveFilter} />
+            )}
+          </>
+        )}
+      </div>
 
-      {/* Column Mapper Modal */}
+      {/* Zero-Friction Kelola Data Modal */}
+      <KelolaDataModal
+        isOpen={kelolaOpen}
+        dbState={dbState}
+        connectionStatus={connectionStatus}
+        isSyncing={isSyncing}
+        syncError={syncError}
+        onClose={() => setKelolaOpen(false)}
+        onAutoImportPreviews={handleAutoImportPreviews}
+        onOpenManualMapper={(mode, previews) => setMapperSession({ mode, previews })}
+        onLoadSampleDataset={handleLoadSampleDataset}
+        onDeletePeriod={handleDeletePeriod}
+        onRestoreBackupJson={handleRestoreBackupJson}
+        onClearDatabase={handleClearDatabase}
+      />
+
+      {/* Optional Fallback Column Mapper Modal */}
       {mapperSession && (
         <ColumnMapperModal
           mode={mapperSession.mode}
@@ -638,7 +718,7 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
           onUpdatePreviews={(next) =>
             setMapperSession((prev) => (prev ? { ...prev, previews: next } : null))
           }
-          onConfirmImport={handleConfirmImport}
+          onConfirmImport={handleConfirmManualMapping}
           onCancel={() => setMapperSession(null)}
         />
       )}
