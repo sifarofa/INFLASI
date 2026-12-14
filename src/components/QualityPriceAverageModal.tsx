@@ -76,29 +76,45 @@ export const QualityPriceAverageModal: React.FC<QualityPriceAverageModalProps> =
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadedDatasets, setLoadedDatasets] = useState<RespondentRHDataset[]>([]);
 
-  // Filter: Jenis Pasar, Komoditas, dan Dropdown Pilihan Kualitas
+  // Filter: Jenis Pasar, Multi-Komoditas, dan Multi-Kualitas
   const [marketTypeFilter, setMarketTypeFilter] = useState<string>('ALL');
-  const [commodityFilter, setCommodityFilter] = useState<string>('ALL');
+  const [selectedCommodityCodes, setSelectedCommodityCodes] = useState<Set<string>>(new Set());
+  const [commodityDropdownOpen, setCommodityDropdownOpen] = useState<boolean>(false);
+  const [commoditySearch, setCommoditySearch] = useState<string>('');
   const [selectedQualityKeys, setSelectedQualityKeys] = useState<Set<string>>(new Set());
   const [qualityDropdownOpen, setQualityDropdownOpen] = useState<boolean>(false);
   const [qualitySearch, setQualitySearch] = useState<string>('');
   const [previewTab, setPreviewTab] = useState<'QUALITY' | 'COMMODITY'>('QUALITY');
 
+  const seenCommodityCodesRef = useRef<Set<string>>(new Set());
   const seenQualityKeysRef = useRef<Set<string>>(new Set());
   const requestCounterRef = useRef(0);
+  const commodityDropdownRef = useRef<HTMLDivElement>(null);
   const qualityDropdownRef = useRef<HTMLDivElement>(null);
 
-  // Close Kualitas dropdown on outside click or Escape
+  // Close Komoditas / Kualitas dropdowns on outside click or Escape
   useEffect(() => {
-    if (!qualityDropdownOpen) return;
+    if (!qualityDropdownOpen && !commodityDropdownOpen) return;
     const handlePointerDown = (e: MouseEvent) => {
-      if (qualityDropdownRef.current && !qualityDropdownRef.current.contains(e.target as Node)) {
+      if (
+        qualityDropdownOpen &&
+        qualityDropdownRef.current &&
+        !qualityDropdownRef.current.contains(e.target as Node)
+      ) {
         setQualityDropdownOpen(false);
+      }
+      if (
+        commodityDropdownOpen &&
+        commodityDropdownRef.current &&
+        !commodityDropdownRef.current.contains(e.target as Node)
+      ) {
+        setCommodityDropdownOpen(false);
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setQualityDropdownOpen(false);
+        setCommodityDropdownOpen(false);
       }
     };
     document.addEventListener('mousedown', handlePointerDown);
@@ -107,7 +123,7 @@ export const QualityPriceAverageModal: React.FC<QualityPriceAverageModalProps> =
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [qualityDropdownOpen]);
+  }, [qualityDropdownOpen, commodityDropdownOpen]);
 
   // Reset scope when non-provinsi
   useEffect(() => {
@@ -119,8 +135,10 @@ export const QualityPriceAverageModal: React.FC<QualityPriceAverageModalProps> =
   // Reset seen keys when modal opens fresh or scope changes
   useEffect(() => {
     if (isOpen) {
+      seenCommodityCodesRef.current = new Set();
       seenQualityKeysRef.current = new Set();
     } else {
+      setCommodityDropdownOpen(false);
       setQualityDropdownOpen(false);
     }
   }, [isOpen, regionScope, targetRegion]);
@@ -268,33 +286,80 @@ export const QualityPriceAverageModal: React.FC<QualityPriceAverageModalProps> =
   }, [qualityRows]);
 
   const commodityOptions = useMemo(() => {
-    const map = new Map<string, string>();
+    const map = new Map<string, { kode: string; nama: string; qualityCount: number }>();
     for (const r of qualityRows) {
-      if (!map.has(r.kodeKomoditas)) {
-        map.set(r.kodeKomoditas, r.komoditas);
+      const existing = map.get(r.kodeKomoditas);
+      if (!existing) {
+        map.set(r.kodeKomoditas, { kode: r.kodeKomoditas, nama: r.komoditas, qualityCount: 1 });
+      } else {
+        existing.qualityCount++;
       }
     }
-    return Array.from(map.entries())
-      .map(([kode, nama]) => ({ kode, nama }))
-      .sort((a, b) => a.kode.localeCompare(b.kode));
+    return Array.from(map.values()).sort((a, b) => a.kode.localeCompare(b.kode));
   }, [qualityRows]);
 
-  // Reset commodityFilter if commodity disappears under current market type
+  // Auto-select newly discovered commodities while preserving manual unchecks
   useEffect(() => {
-    if (
-      commodityFilter !== 'ALL' &&
-      commodityOptions.length > 0 &&
-      !commodityOptions.some((c) => c.kode === commodityFilter)
-    ) {
-      setCommodityFilter('ALL');
-    }
-  }, [commodityFilter, commodityOptions]);
+    if (commodityOptions.length === 0) return;
+    const isInitialLoad = seenCommodityCodesRef.current.size === 0;
+    const newlyAdded: string[] = [];
 
-  // Qualities scoped by active Komoditas (and already scoped by Jenis Pasar via qualityRows)
-  const scopedQualityRows = useMemo(() => {
-    if (commodityFilter === 'ALL') return qualityRows;
-    return qualityRows.filter((row) => row.kodeKomoditas === commodityFilter);
-  }, [qualityRows, commodityFilter]);
+    for (const opt of commodityOptions) {
+      if (!seenCommodityCodesRef.current.has(opt.kode)) {
+        seenCommodityCodesRef.current.add(opt.kode);
+        newlyAdded.push(opt.kode);
+      }
+    }
+
+    if (newlyAdded.length > 0) {
+      setSelectedCommodityCodes((prev) => {
+        const next = isInitialLoad ? new Set<string>() : new Set(prev);
+        for (const k of newlyAdded) {
+          next.add(k);
+        }
+        return next;
+      });
+    }
+  }, [commodityOptions]);
+
+  const activeSelectedCommodities = useMemo(
+    () => commodityOptions.filter((c) => selectedCommodityCodes.has(c.kode)),
+    [commodityOptions, selectedCommodityCodes]
+  );
+
+  const dropdownCommodityOptions = useMemo(() => {
+    const q = commoditySearch.trim().toLowerCase();
+    if (!q) return commodityOptions;
+    return commodityOptions.filter((c) => {
+      const hay = `${c.kode} ${c.nama}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [commodityOptions, commoditySearch]);
+
+  const commodityDropdownLabel = useMemo(() => {
+    if (commodityOptions.length === 0) {
+      return 'Tidak ada komoditas';
+    }
+    if (activeSelectedCommodities.length === 0) {
+      return 'Pilih Komoditas (0 terpilih)';
+    }
+    if (activeSelectedCommodities.length === commodityOptions.length) {
+      return `Semua Komoditas (${commodityOptions.length})`;
+    }
+    if (activeSelectedCommodities.length === 1) {
+      return activeSelectedCommodities[0].nama;
+    }
+    if (activeSelectedCommodities.length === 2) {
+      return `${activeSelectedCommodities[0].nama}, ${activeSelectedCommodities[1].nama}`;
+    }
+    return `${activeSelectedCommodities.length} dari ${commodityOptions.length} Komoditas`;
+  }, [commodityOptions.length, activeSelectedCommodities]);
+
+  // Qualities scoped by selected Komoditas (and already scoped by Jenis Pasar via qualityRows)
+  const scopedQualityRows = useMemo(
+    () => qualityRows.filter((row) => selectedCommodityCodes.has(row.kodeKomoditas)),
+    [qualityRows, selectedCommodityCodes]
+  );
 
   // Qualities shown inside the dropdown menu (further filtered by dropdown search)
   const dropdownQualityOptions = useMemo(() => {
@@ -306,7 +371,7 @@ export const QualityPriceAverageModal: React.FC<QualityPriceAverageModalProps> =
     });
   }, [scopedQualityRows, qualitySearch]);
 
-  // Active selected qualities within current Komoditas + Jenis Pasar scope (WYSIWYG for preview & Excel)
+  // Active selected qualities within current multi-Komoditas + Jenis Pasar scope (WYSIWYG for preview & Excel)
   const selectedQualityRows = useMemo(
     () => scopedQualityRows.filter((r) => selectedQualityKeys.has(r.qualityKey)),
     [scopedQualityRows, selectedQualityKeys]
@@ -351,6 +416,47 @@ export const QualityPriceAverageModal: React.FC<QualityPriceAverageModalProps> =
     setSelectedFrequencies((prev) =>
       prev.includes(freq) ? prev.filter((f) => f !== freq) : [...prev, freq]
     );
+  };
+
+  const toggleCommodity = (kode: string) => {
+    setSelectedCommodityCodes((prev) => {
+      const next = new Set(prev);
+      if (next.has(kode)) {
+        next.delete(kode);
+      } else {
+        next.add(kode);
+      }
+      return next;
+    });
+  };
+
+  const selectOnlyCommodity = (kode: string) => {
+    setSelectedCommodityCodes(new Set([kode]));
+    setCommodityDropdownOpen(false);
+  };
+
+  const selectAllDropdownCommodities = () => {
+    setSelectedCommodityCodes((prev) => {
+      const next = new Set(prev);
+      for (const opt of dropdownCommodityOptions) {
+        next.add(opt.kode);
+      }
+      return next;
+    });
+  };
+
+  const clearDropdownCommodities = () => {
+    setSelectedCommodityCodes((prev) => {
+      const next = new Set(prev);
+      for (const opt of dropdownCommodityOptions) {
+        next.delete(opt.kode);
+      }
+      return next;
+    });
+  };
+
+  const selectAllCommodities = () => {
+    setSelectedCommodityCodes(new Set(commodityOptions.map((c) => c.kode)));
   };
 
   const toggleQuality = (qualityKey: string) => {
@@ -460,7 +566,7 @@ export const QualityPriceAverageModal: React.FC<QualityPriceAverageModalProps> =
               </h2>
             </div>
             <p className="mt-0.5 text-xs text-slate-300">
-              Pilih rentang periode, jenis pasar, dan kualitas komoditas lewat menu dropdown untuk menghitung rata-rata harga ke Excel (.xlsx).
+              Pilih rentang periode, jenis pasar, serta beberapa komoditas dan kualitas sekaligus lewat menu dropdown untuk menghitung rata-rata harga ke Excel (.xlsx).
             </p>
           </div>
           <button
@@ -730,30 +836,153 @@ export const QualityPriceAverageModal: React.FC<QualityPriceAverageModalProps> =
                 </select>
               </div>
 
-              {/* Filter Komoditas */}
-              <div className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 h-9">
-                <Filter className="h-3.5 w-3.5 text-slate-500 shrink-0" />
-                <span className="text-[11px] font-bold text-slate-600">Komoditas:</span>
-                <select
-                  aria-label="Filter Komoditas"
-                  value={commodityFilter}
-                  onChange={(e) => setCommodityFilter(e.target.value)}
-                  className="max-w-52 bg-transparent text-xs font-bold text-slate-900 focus:outline-none pr-1"
+              {/* Filter Multi-Komoditas Dropdown */}
+              <div className="relative" ref={commodityDropdownRef}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCommodityDropdownOpen((o) => !o);
+                    setQualityDropdownOpen(false);
+                  }}
+                  aria-haspopup="listbox"
+                  aria-expanded={commodityDropdownOpen}
+                  className={`h-9 inline-flex items-center justify-between gap-2 rounded-md border px-3 text-xs font-bold transition-colors min-w-56 max-w-80 ${
+                    commodityDropdownOpen
+                      ? 'border-slate-900 bg-slate-900 text-white'
+                      : 'border-slate-300 bg-white text-slate-900 hover:bg-slate-50'
+                  }`}
                 >
-                  <option value="ALL">Semua Komoditas ({commodityOptions.length})</option>
-                  {commodityOptions.map((c) => (
-                    <option key={c.kode} value={c.kode}>
-                      {c.kode} — {c.nama}
-                    </option>
-                  ))}
-                </select>
+                  <span className="inline-flex items-center gap-1.5 truncate">
+                    <Filter className={`h-3.5 w-3.5 shrink-0 ${commodityDropdownOpen ? 'text-slate-300' : 'text-slate-500'}`} />
+                    <span className={commodityDropdownOpen ? 'text-slate-300' : 'text-slate-500'}>
+                      Komoditas:
+                    </span>
+                    <span className="truncate">{commodityDropdownLabel}</span>
+                  </span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 shrink-0 transition-transform ${
+                      commodityDropdownOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {commodityDropdownOpen && (
+                  <div className="absolute left-0 top-full z-30 mt-1.5 w-[min(92vw,420px)] rounded-lg border border-slate-200 bg-white shadow-xl">
+                    {/* Search + Quick Actions */}
+                    <div className="border-b border-slate-200 p-2.5 space-y-2 bg-slate-50 rounded-t-lg">
+                      <div className="relative">
+                        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                        <input
+                          type="text"
+                          value={commoditySearch}
+                          onChange={(e) => setCommoditySearch(e.target.value)}
+                          placeholder="Cari komoditas (misal: beras, cabai rawit)..."
+                          autoFocus
+                          className="h-8 w-full rounded-md border border-slate-300 bg-white pl-8 pr-7 text-xs text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none"
+                        />
+                        {commoditySearch && (
+                          <button
+                            type="button"
+                            onClick={() => setCommoditySearch('')}
+                            aria-label="Hapus pencarian komoditas"
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={selectAllDropdownCommodities}
+                            className="rounded border border-emerald-300 bg-emerald-50 px-2 py-0.5 font-bold text-emerald-800 hover:bg-emerald-100"
+                          >
+                            Pilih Semua ({dropdownCommodityOptions.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={clearDropdownCommodities}
+                            className="rounded border border-slate-300 bg-white px-2 py-0.5 font-bold text-slate-700 hover:bg-slate-100"
+                          >
+                            Kosongkan
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setCommodityDropdownOpen(false)}
+                          className="rounded bg-slate-900 px-2.5 py-0.5 font-bold text-white hover:bg-slate-800"
+                        >
+                          Selesai
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Scrollable Commodity Checklist Menu */}
+                    <div className="max-h-72 overflow-y-auto divide-y divide-slate-100" role="listbox">
+                      {dropdownCommodityOptions.length === 0 ? (
+                        <div className="py-6 px-4 text-center text-xs text-slate-500">
+                          Tidak ada komoditas yang cocok dengan pencarian.
+                        </div>
+                      ) : (
+                        dropdownCommodityOptions.map((c) => {
+                          const isChecked = selectedCommodityCodes.has(c.kode);
+                          return (
+                            <div
+                              key={`dd-comm-${c.kode}`}
+                              onClick={() => toggleCommodity(c.kode)}
+                              className={`group flex items-center justify-between gap-2 px-3 py-2 cursor-pointer transition-colors ${
+                                isChecked ? 'bg-sky-50/70 hover:bg-sky-50' : 'bg-white hover:bg-slate-50'
+                              }`}
+                            >
+                              <div className="flex items-start gap-2.5 min-w-0">
+                                <span
+                                  className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                    isChecked
+                                      ? 'border-slate-900 bg-slate-900 text-white'
+                                      : 'border-slate-300 bg-white text-transparent'
+                                  }`}
+                                >
+                                  <Check className="h-3 w-3" />
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="text-xs font-bold text-slate-900 truncate">
+                                    {c.nama}
+                                  </div>
+                                  <div className="text-[10.5px] font-mono text-slate-500">
+                                    {c.kode} · {c.qualityCount} kualitas
+                                  </div>
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  selectOnlyCommodity(c.kode);
+                                }}
+                                className="shrink-0 rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700 opacity-85 group-hover:opacity-100 hover:border-slate-900 hover:text-slate-900"
+                              >
+                                Pilih ini
+                              </button>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Menu Dropdown Pilihan Kualitas */}
               <div className="relative" ref={qualityDropdownRef}>
                 <button
                   type="button"
-                  onClick={() => setQualityDropdownOpen((o) => !o)}
+                  onClick={() => {
+                    setQualityDropdownOpen((o) => !o);
+                    setCommodityDropdownOpen(false);
+                  }}
                   aria-haspopup="listbox"
                   aria-expanded={qualityDropdownOpen}
                   className={`h-9 inline-flex items-center justify-between gap-2 rounded-md border px-3 text-xs font-bold transition-colors min-w-56 max-w-80 ${
@@ -913,6 +1142,35 @@ export const QualityPriceAverageModal: React.FC<QualityPriceAverageModalProps> =
             </div>
           </div>
 
+          {/* Removable selected commodity chips when subset is active */}
+          {activeSelectedCommodities.length > 0 &&
+            activeSelectedCommodities.length < commodityOptions.length && (
+              <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50/70 px-3 py-2">
+                <span className="text-[11px] font-bold text-slate-600 mr-1">
+                  Komoditas terpilih ({activeSelectedCommodities.length}):
+                </span>
+                {activeSelectedCommodities.map((c) => (
+                  <button
+                    key={`chip-comm-${c.kode}`}
+                    type="button"
+                    onClick={() => toggleCommodity(c.kode)}
+                    title={`Hapus ${c.nama} dari pilihan`}
+                    className="inline-flex items-center gap-1 rounded bg-slate-900 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-slate-700"
+                  >
+                    <span>{c.nama}</span>
+                    <X className="h-3 w-3 opacity-80" />
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={selectAllCommodities}
+                  className="ml-1 text-[11px] font-bold text-sky-700 hover:text-sky-900 underline"
+                >
+                  Pilih Semua ({commodityOptions.length})
+                </button>
+              </div>
+            )}
+
           {/* Data Table Preview */}
           <div className="rounded-lg border border-slate-200 overflow-hidden bg-white">
             <div className="max-h-[40vh] overflow-auto">
@@ -926,6 +1184,8 @@ export const QualityPriceAverageModal: React.FC<QualityPriceAverageModalProps> =
                   <div className="py-12 text-center text-xs text-slate-500 px-4">
                     {qualityRows.length === 0
                       ? 'Belum ada data RH Responden yang cocok dengan rentang periode, wilayah, frekuensi, dan jenis pasar ini.'
+                      : activeSelectedCommodities.length === 0
+                      ? 'Belum ada komoditas yang dipilih. Buka menu dropdown "Komoditas" di atas untuk memilih satu atau beberapa komoditas (misal: Beras, Cabai Rawit).'
                       : 'Belum ada kualitas yang dipilih. Buka menu dropdown "Kualitas" di atas untuk memilih kualitas yang ingin dihitung.'}
                   </div>
                 ) : (
@@ -1092,7 +1352,9 @@ export const QualityPriceAverageModal: React.FC<QualityPriceAverageModalProps> =
               className="h-9 inline-flex items-center gap-2 rounded-md bg-emerald-700 px-4 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
             >
               <Download className="h-4 w-4" />
-              <span>Download Excel (.xlsx) ({selectedQualityRows.length} Kualitas)</span>
+              <span>
+                Download Excel (.xlsx) ({commodityRows.length} Komoditas · {selectedQualityRows.length} Kualitas)
+              </span>
             </button>
           </div>
         </div>
