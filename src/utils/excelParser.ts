@@ -5,9 +5,11 @@ import type {
   KabKotaCode,
   MappingChangePreview,
   ParsedValueRow,
+  PeriodSelection,
   RespondentCommoditySummary,
   RespondentFrequency,
   RespondentPriceObservation,
+  RespondentRHDataset,
   UnmatchedUploadRow,
   UploadFileKind,
   UploadMappingResult,
@@ -1052,3 +1054,208 @@ export function summarizeRespondentRH(
 
   return summaries.sort((a, b) => a.kodeKomoditas.localeCompare(b.kodeKomoditas));
 }
+
+export const AUTO_N1_FILE_PREFIX = 'Auto (N-1 dari ';
+
+export function getPreviousPeriod(period: PeriodSelection): PeriodSelection {
+  return period.month === 1
+    ? { year: period.year - 1, month: 12 }
+    : { year: period.year, month: period.month - 1 };
+}
+
+function buildObsIdentityKey(obs: RespondentPriceObservation): string {
+  return [
+    obs.kodeKomoditas,
+    (obs.kodeKualitas || obs.kualitas).trim().toUpperCase(),
+    obs.pasar.trim().toUpperCase(),
+    obs.namaResponden.trim().toUpperCase(),
+  ].join('|');
+}
+
+/**
+ * Extracts N-1 (previous month) prices from an uploaded Respondent RH dataset
+ * and converts them into a standalone RespondentRHDataset for the N-1 period.
+ */
+export function buildPreviousPeriodRespondentDataset(
+  currentDataset: RespondentRHDataset
+): RespondentRHDataset | null {
+  const prevPeriod = getPreviousPeriod(currentDataset.period);
+  const priceColsPerPeriod =
+    currentDataset.frequency === 'MINGGUAN'
+      ? 5
+      : currentDataset.frequency === 'DWIMINGGUAN'
+      ? 2
+      : 1;
+
+  const prevObservations: RespondentPriceObservation[] = [];
+
+  for (let i = 0; i < currentDataset.observations.length; i++) {
+    const obs = currentDataset.observations[i];
+    const hasValidPrev = (obs.prevPrices ?? []).some(
+      (v) => v !== null && Number.isFinite(v) && v > 0
+    );
+    const derivedPrevAvg =
+      obs.prevAvgPrice && obs.prevAvgPrice > 0
+        ? obs.prevAvgPrice
+        : geometricMean(
+            (obs.prevPrices ?? []).filter((v): v is number => v !== null && v > 0)
+          );
+
+    if (!hasValidPrev && !(derivedPrevAvg && derivedPrevAvg > 0)) {
+      continue;
+    }
+
+    const currPrices: (number | null)[] = Array.from(
+      { length: priceColsPerPeriod },
+      (_, idx) => {
+        const v = obs.prevPrices?.[idx] ?? null;
+        return v !== null && Number.isFinite(v) && v > 0 ? v : null;
+      }
+    );
+
+    // If only scalar prevAvgPrice existed without slot breakdown, populate slot 0
+    if (!hasValidPrev && derivedPrevAvg && derivedPrevAvg > 0 && currPrices.length > 0) {
+      currPrices[0] = derivedPrevAvg;
+    }
+
+    prevObservations.push({
+      id: `${currentDataset.frequency}-n1-${i}-${obs.kodeKomoditas}-${obs.kodeKualitas}`,
+      kodeKomoditas: obs.kodeKomoditas,
+      komoditas: obs.komoditas,
+      kodeKualitas: obs.kodeKualitas,
+      bobotKualitas: obs.bobotKualitas,
+      kualitas: obs.kualitas,
+      bobotJenisPasar: obs.bobotJenisPasar,
+      jenisPasar: obs.jenisPasar,
+      bobotPasar: obs.bobotPasar,
+      pasar: obs.pasar,
+      namaResponden: obs.namaResponden,
+      frequency: currentDataset.frequency,
+      prevPrices: Array.from({ length: priceColsPerPeriod }, () => null),
+      currPrices,
+      prevAvgPrice: null,
+      currAvgPrice: derivedPrevAvg,
+      priceRelative: null,
+    });
+  }
+
+  if (prevObservations.length === 0) {
+    return null;
+  }
+
+  return {
+    regionCode: currentDataset.regionCode,
+    period: prevPeriod,
+    frequency: currentDataset.frequency,
+    fileName: `${AUTO_N1_FILE_PREFIX}${currentDataset.fileName || 'Upload'})`,
+    loadedAt: currentDataset.loadedAt,
+    observations: prevObservations,
+    commoditySummaries: summarizeRespondentRH(prevObservations, currentDataset.frequency),
+  };
+}
+
+export function mergePreviousPeriodDataset(
+  incomingPrev: RespondentRHDataset,
+  existingPrev: RespondentRHDataset | null
+): {
+  merged: RespondentRHDataset;
+  status: 'CREATED' | 'UPDATED_AUTO' | 'MERGED_EXISTING';
+} {
+  if (!existingPrev || existingPrev.observations.length === 0) {
+    return { merged: incomingPrev, status: 'CREATED' };
+  }
+
+  const incomingByKey = new Map<string, RespondentPriceObservation>();
+  for (const obs of incomingPrev.observations) {
+    incomingByKey.set(buildObsIdentityKey(obs), obs);
+  }
+
+  // Case A: Existing N-1 dataset was itself auto-populated from N-1 earlier -> refresh with latest N-1
+  // while preserving any manual price fixes or notes already recorded on N-1.
+  if (existingPrev.fileName?.startsWith(AUTO_N1_FILE_PREFIX)) {
+    const existingByKey = new Map<string, RespondentPriceObservation>();
+    for (const obs of existingPrev.observations) {
+      existingByKey.set(buildObsIdentityKey(obs), obs);
+    }
+
+    const updatedObs = incomingPrev.observations.map((inc) => {
+      const old = existingByKey.get(buildObsIdentityKey(inc));
+      if (!old) return inc;
+      if (old.hargaDiperbaiki) {
+        return {
+          ...inc,
+          currPrices: [...old.currPrices],
+          currAvgPrice: old.currAvgPrice,
+          priceRelative: old.priceRelative,
+          hargaDiperbaiki: true,
+          originalCurrPrices: inc.currPrices,
+          catatan: old.catatan,
+          perluPerbaikan: old.perluPerbaikan,
+        };
+      }
+      if (old.catatan || old.perluPerbaikan) {
+        return {
+          ...inc,
+          catatan: old.catatan,
+          perluPerbaikan: old.perluPerbaikan,
+        };
+      }
+      return inc;
+    });
+
+    return {
+      merged: {
+        ...incomingPrev,
+        observations: updatedObs,
+        commoditySummaries: summarizeRespondentRH(updatedObs, incomingPrev.frequency),
+      },
+      status: 'UPDATED_AUTO',
+    };
+  }
+
+  // Case B: Existing N-1 dataset was a real dedicated upload -> preserve all existing prices, N-2, RH, & edits;
+  // only fill missing currPrices or append rows that were missing in the previous dataset.
+  const seenKeys = new Set<string>();
+  const mergedObs = existingPrev.observations.map((old) => {
+    const key = buildObsIdentityKey(old);
+    seenKeys.add(key);
+    const inc = incomingByKey.get(key);
+    if (!inc) return old;
+
+    const oldHasCurr =
+      (old.currAvgPrice !== null && old.currAvgPrice > 0) ||
+      (old.currPrices ?? []).some((v) => v !== null && v > 0);
+    if (oldHasCurr) return old;
+
+    const nextCurrAvg = inc.currAvgPrice;
+    const nextRh =
+      old.prevAvgPrice && nextCurrAvg && old.prevAvgPrice > 0
+        ? (nextCurrAvg / old.prevAvgPrice) * 100
+        : old.priceRelative;
+
+    return {
+      ...old,
+      currPrices: [...inc.currPrices],
+      currAvgPrice: nextCurrAvg,
+      priceRelative: nextRh,
+    };
+  });
+
+  for (const inc of incomingPrev.observations) {
+    const key = buildObsIdentityKey(inc);
+    if (!seenKeys.has(key)) {
+      mergedObs.push(inc);
+    }
+  }
+
+  return {
+    merged: {
+      ...existingPrev,
+      loadedAt: incomingPrev.loadedAt,
+      observations: mergedObs,
+      commoditySummaries: summarizeRespondentRH(mergedObs, existingPrev.frequency),
+    },
+    status: 'MERGED_EXISTING',
+  };
+}
+

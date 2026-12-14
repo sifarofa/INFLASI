@@ -4,6 +4,7 @@ import {
   ArrowUp,
   ArrowUpDown,
   Download,
+  ImageDown,
   RotateCcw,
   SlidersHorizontal,
 } from 'lucide-react';
@@ -23,7 +24,10 @@ import {
 } from '../../utils/rilisInflasiAnalytics';
 import { formatFullBulanTahun, KALBAR_PROVINCE_CODE } from '../../utils/rilisInflasiParser';
 import { formatAndil, formatNumber, formatSignedPct } from '../../utils/formatters';
-import { exportTableToXlsx } from '../../utils/rilisExcelAndChartExport';
+import {
+  downloadStructuredTableAsPng,
+  exportTableToXlsx,
+} from '../../utils/rilisExcelAndChartExport';
 import { SbhTop20Modal } from './SbhTop20Modal';
 
 type JejerCategoryFilter = 'ALL' | 'INFLASI' | 'DEFLASI';
@@ -276,16 +280,76 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
     });
   };
 
+  const handleDownloadJejerMatrixPng = (
+    ind: RilisIndicator,
+    groupLabel: string,
+    columns: JejerAnchoredColumn[],
+    rowsToExport: JejerAnchoredRow[],
+    showSplitBoundary: boolean,
+    firstInfIdx: number
+  ) => {
+    const indLabel = ind === 'MOM' ? 'MtM' : 'YoY';
+    const catLabel =
+      jejerCategoryFilter === 'INFLASI'
+        ? 'Pendorong Inflasi (+)'
+        : jejerCategoryFilter === 'DEFLASI'
+        ? 'Penahan Inflasi (-)'
+        : 'Penahan & Pendorong Inflasi';
+
+    downloadStructuredTableAsPng({
+      fileName: `Tabel_Jejer_Andil_${indLabel}_Kalbar_${filter.tahun}_${filter.bulan}.png`,
+      title: `Tabel Jejer 20 Komoditas — ${groupLabel} (${periodLabel})`,
+      subtitle: `Provinsi Kalimantan Barat (6100) & Kab/Kota IHK · Kategori: ${catLabel}`,
+      headerTheme: 'amber',
+      groupHeader: {
+        startColIndex: 2,
+        label: groupLabel,
+        bgColor: '#fbbf24',
+        textColor: '#0f172a',
+      },
+      columns: [
+        { key: 'kode', label: 'Kode Komoditas', align: 'center', minWidth: 112 },
+        { key: 'nama', label: 'Nama Komoditas', align: 'left', minWidth: 230 },
+        ...columns.map((col) => ({
+          key: col.kodeKota,
+          codeLabel: col.displayCode,
+          label: col.shortName,
+          align: 'right' as const,
+          minWidth: 102,
+          highlightHeader: col.kodeKota === KALBAR_PROVINCE_CODE,
+        })),
+      ],
+      rows: rowsToExport.map((row, rIdx) => ({
+        topBorderColor: showSplitBoundary && rIdx === firstInfIdx ? '#047857' : undefined,
+        cells: [
+          { text: row.kodeKomoditas, mono: true, color: '#1e293b' },
+          { text: row.namaKomoditas, bold: true, color: '#0f172a' },
+          ...columns.map((col) => {
+            const cell = row.cells[col.kodeKota];
+            if (!cell) {
+              return { text: '', bgColor: '#fcd34d' };
+            }
+            const isAnchor = col.kodeKota === KALBAR_PROVINCE_CODE;
+            return {
+              text: formatNumber(cell.andil, 4),
+              mono: true,
+              bold: isAnchor,
+              bgColor: isAnchor ? '#f8fafc' : '#ffffff',
+              color: '#0f172a',
+            };
+          }),
+        ],
+      })),
+    });
+  };
+
   const handleExportJejerSbh = () => {
     const headers = [
       'No',
       'Kode',
       'Nama Komoditas SBH',
       'Bobot / Avg |Andil|',
-      ...jejer20Sbh.columns.flatMap((col) => [
-        `${col.namaKota} - Andil ${indicatorLabel}`,
-        `${col.namaKota} - Inf ${indicatorLabel} (%)`,
-      ]),
+      ...jejer20Sbh.columns.map((col) => `${col.namaKota} - Andil ${indicatorLabel}`),
     ];
     const rows: Array<Array<string | number>> = filteredSortedSbhRows.map((r, idx) => [
       idx + 1,
@@ -294,9 +358,9 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
       r.commodity.avgBobotSbh !== null
         ? Number(r.commodity.avgBobotSbh.toFixed(2))
         : Number(r.commodity.avgAbsAndil.toFixed(4)),
-      ...jejer20Sbh.columns.flatMap((col): Array<string | number> => {
+      ...jejer20Sbh.columns.map((col): string | number => {
         const cell = r.cells[col.kodeKota];
-        return cell ? [Number(cell.andil.toFixed(4)), Number(cell.inflasi.toFixed(2))] : ['', ''];
+        return cell ? Number(cell.andil.toFixed(4)) : '';
       }),
     ]);
 
@@ -307,6 +371,55 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
       subtitle: `Periode: ${periodLabel} · Indikator: ${indicatorLabel} · Basis: ${top20Sbh.basisLabel}`,
       headers,
       rows,
+    });
+  };
+
+  const handleDownloadJejerSbhPng = () => {
+    downloadStructuredTableAsPng({
+      fileName: `Tabel_Jejer_20_SBH_${activeProvinsi}_${indicatorLabel}_${filter.tahun}_${filter.bulan}.png`,
+      title: `Tabel Jejer 20 Komoditas Andil Terbesar SBH (${indicatorLabel}) — ${periodLabel}`,
+      subtitle: `Provinsi ${activeProvName} & Kab/Kota IHK · Basis: ${top20Sbh.basisLabel}`,
+      headerTheme: 'slate',
+      columns: [
+        { key: 'no', label: 'No', align: 'center', minWidth: 44 },
+        { key: 'nama', label: 'Komoditas Andil Terbesar SBH', align: 'left', minWidth: 230 },
+        ...jejer20Sbh.columns.map((col) => ({
+          key: col.kodeKota,
+          codeLabel: col.kodeKota === KALBAR_PROVINCE_CODE ? '6100' : col.kodeKota,
+          label: col.namaKota
+            .replace(/^PROV\s+/i, 'Prov. ')
+            .replace(/^KAB\s+/i, 'Kab. ')
+            .replace(/^KOTA\s+/i, 'Kota '),
+          align: 'right' as const,
+          minWidth: 112,
+          highlightHeader: col.regionLevel === 'PROVINSI',
+        })),
+      ],
+      rows: filteredSortedSbhRows.map((row, idx) => ({
+        cells: [
+          { text: String(idx + 1), mono: true, color: '#64748b' },
+          { text: row.commodity.namaKomoditas, bold: true, color: '#0f172a' },
+          ...jejer20Sbh.columns.map((col) => {
+            const cell = row.cells[col.kodeKota];
+            if (!cell) {
+              return { text: '—', bgColor: '#fde68a', color: '#475569', mono: true };
+            }
+            const valColor =
+              cell.andil > 0.000001
+                ? '#be123c'
+                : cell.andil < -0.000001
+                ? '#047857'
+                : '#334155';
+            return {
+              text: formatAndil(cell.andil, 4),
+              mono: true,
+              bold: true,
+              color: valColor,
+              bgColor: col.regionLevel === 'PROVINSI' ? '#f0f9ff' : '#ffffff',
+            };
+          }),
+        ],
+      })),
     });
   };
 
@@ -353,17 +466,17 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
           {/* Top 10 Inflasi */}
           <div className="min-w-0">
-            <div className="bg-rose-50/70 border-b border-slate-200 px-4 py-2 text-xs font-bold text-rose-900">
+            <div className="bg-rose-50/70 border-b border-slate-200 px-4 py-2.5 text-sm font-bold text-rose-900">
               Top 10 Pendorong Inflasi ({indicatorLabel}) — {activeKabKotaName}
             </div>
             <div className="overflow-x-auto">
-              <table className="min-w-full text-xs border-collapse">
-                <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+              <table className="w-full table-fixed text-sm border-collapse">
+                <thead className="bg-slate-50 text-slate-600 text-[13px] border-b border-slate-200">
                   <tr>
-                    <th className="px-2.5 py-2 text-center font-semibold w-10">No</th>
-                    <th className="px-2.5 py-2 text-left font-semibold">Komoditas</th>
-                    <th className="px-2.5 py-2 text-right font-semibold whitespace-nowrap">Inf {indicatorLabel}</th>
-                    <th className="px-2.5 py-2 text-right font-semibold whitespace-nowrap">Andil {indicatorLabel}</th>
+                    <th className="px-2.5 py-2.5 text-center font-semibold w-12">No</th>
+                    <th className="px-3 py-2.5 text-left font-semibold">Komoditas</th>
+                    <th className="px-3 py-2.5 text-right font-semibold w-28 whitespace-nowrap">Inf {indicatorLabel}</th>
+                    <th className="px-3 py-2.5 text-right font-semibold w-32 whitespace-nowrap">Andil {indicatorLabel}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -376,19 +489,16 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
                   ) : (
                     top10KabKota.topInflation.map((r, idx) => (
                       <tr key={`t10inf-${r.kodeKomoditas}`} className="hover:bg-slate-50">
-                        <td className="px-2.5 py-2 text-center font-mono text-slate-500 tabular-nums">
+                        <td className="px-2.5 py-2.5 text-center font-mono text-slate-500 tabular-nums">
                           {idx + 1}
                         </td>
-                        <td className="px-2.5 py-2">
-                          <div className="font-semibold text-slate-900">{r.namaKomoditas}</div>
-                          <div className="text-[11px] text-slate-500 truncate max-w-[240px]">
-                            {r.kelompokNama}
-                          </div>
+                        <td className="px-3 py-2.5 font-semibold text-slate-900 truncate" title={r.namaKomoditas}>
+                          {r.namaKomoditas}
                         </td>
-                        <td className="px-2.5 py-2 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
                           {formatSignedPct(getInfByIndicator(r, filter.indicator), 2)}
                         </td>
-                        <td className="px-2.5 py-2 text-right font-mono tabular-nums font-bold text-rose-700 whitespace-nowrap">
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums font-bold text-rose-700 whitespace-nowrap">
                           {formatAndil(getAndilByIndicator(r, filter.indicator), 4)}
                         </td>
                       </tr>
@@ -401,17 +511,17 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
 
           {/* Top 10 Deflasi */}
           <div className="min-w-0">
-            <div className="bg-emerald-50/70 border-b border-slate-200 px-4 py-2 text-xs font-bold text-emerald-900">
+            <div className="bg-emerald-50/70 border-b border-slate-200 px-4 py-2.5 text-sm font-bold text-emerald-900">
               Top 10 Pendorong Deflasi ({indicatorLabel}) — {activeKabKotaName}
             </div>
             <div className="overflow-x-auto">
-              <table className="min-w-full text-xs border-collapse">
-                <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+              <table className="w-full table-fixed text-sm border-collapse">
+                <thead className="bg-slate-50 text-slate-600 text-[13px] border-b border-slate-200">
                   <tr>
-                    <th className="px-2.5 py-2 text-center font-semibold w-10">No</th>
-                    <th className="px-2.5 py-2 text-left font-semibold">Komoditas</th>
-                    <th className="px-2.5 py-2 text-right font-semibold whitespace-nowrap">Inf {indicatorLabel}</th>
-                    <th className="px-2.5 py-2 text-right font-semibold whitespace-nowrap">Andil {indicatorLabel}</th>
+                    <th className="px-2.5 py-2.5 text-center font-semibold w-12">No</th>
+                    <th className="px-3 py-2.5 text-left font-semibold">Komoditas</th>
+                    <th className="px-3 py-2.5 text-right font-semibold w-28 whitespace-nowrap">Inf {indicatorLabel}</th>
+                    <th className="px-3 py-2.5 text-right font-semibold w-32 whitespace-nowrap">Andil {indicatorLabel}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -424,19 +534,16 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
                   ) : (
                     top10KabKota.topDeflation.map((r, idx) => (
                       <tr key={`t10def-${r.kodeKomoditas}`} className="hover:bg-slate-50">
-                        <td className="px-2.5 py-2 text-center font-mono text-slate-500 tabular-nums">
+                        <td className="px-2.5 py-2.5 text-center font-mono text-slate-500 tabular-nums">
                           {idx + 1}
                         </td>
-                        <td className="px-2.5 py-2">
-                          <div className="font-semibold text-slate-900">{r.namaKomoditas}</div>
-                          <div className="text-[11px] text-slate-500 truncate max-w-[240px]">
-                            {r.kelompokNama}
-                          </div>
+                        <td className="px-3 py-2.5 font-semibold text-slate-900 truncate" title={r.namaKomoditas}>
+                          {r.namaKomoditas}
                         </td>
-                        <td className="px-2.5 py-2 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
                           {formatSignedPct(getInfByIndicator(r, filter.indicator), 2)}
                         </td>
-                        <td className="px-2.5 py-2 text-right font-mono tabular-nums font-bold text-emerald-700 whitespace-nowrap">
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums font-bold text-emerald-700 whitespace-nowrap">
                           {formatAndil(getAndilByIndicator(r, filter.indicator), 4)}
                         </td>
                       </tr>
@@ -577,7 +684,7 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
                     Menampilkan {displayRows.length} komoditas · Klik header kolom mana saja untuk mengurutkan (↑↓) · Sel kuning menandakan komoditas tidak tersedia di paket wilayah tersebut.
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {currentSort && (
                     <button
                       type="button"
@@ -590,6 +697,24 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
                       <span>Reset Urutan</span>
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleDownloadJejerMatrixPng(
+                        cfg.id,
+                        cfg.groupLabel,
+                        cfg.matrix.columns,
+                        displayRows,
+                        showSplitBoundary,
+                        firstInfIdx
+                      )
+                    }
+                    disabled={displayRows.length === 0}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <ImageDown className="h-3.5 w-3.5" />
+                    <span>Download PNG</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleExportJejerMatrix(cfg.id, cfg.matrix.columns, displayRows)}
@@ -766,6 +891,15 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
             </button>
             <button
               type="button"
+              onClick={handleDownloadJejerSbhPng}
+              disabled={filteredSortedSbhRows.length === 0}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+            >
+              <ImageDown className="h-3.5 w-3.5" />
+              <span>Download PNG</span>
+            </button>
+            <button
+              type="button"
               onClick={handleExportJejerSbh}
               className="inline-flex items-center gap-1.5 rounded-md bg-sky-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-800 whitespace-nowrap"
             >
@@ -801,7 +935,7 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
                   return (
                     <th
                       key={`sbh-col-${col.kodeKota}`}
-                      className={`px-3 py-2.5 text-right font-bold border-r border-slate-700 min-w-[155px] whitespace-nowrap ${
+                      className={`px-3 py-2.5 text-right font-bold border-r border-slate-700 min-w-[116px] whitespace-nowrap ${
                         col.regionLevel === 'PROVINSI' ? 'bg-sky-900' : ''
                       }`}
                     >
@@ -876,22 +1010,17 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
                           }`}
                         >
                           {cell ? (
-                            <div>
-                              <div
-                                className={`font-bold ${
-                                  cell.andil > 0.000001
-                                    ? 'text-rose-700'
-                                    : cell.andil < -0.000001
-                                    ? 'text-emerald-700'
-                                    : 'text-slate-700'
-                                }`}
-                              >
-                                {formatAndil(cell.andil, 4)}
-                              </div>
-                              <div className="text-[11px] text-slate-500">
-                                {formatSignedPct(cell.inflasi, 2)}
-                              </div>
-                            </div>
+                            <span
+                              className={`font-bold ${
+                                cell.andil > 0.000001
+                                  ? 'text-rose-700'
+                                  : cell.andil < -0.000001
+                                  ? 'text-emerald-700'
+                                  : 'text-slate-700'
+                              }`}
+                            >
+                              {formatAndil(cell.andil, 4)}
+                            </span>
                           ) : (
                             <span className="text-slate-600">—</span>
                           )}

@@ -1092,3 +1092,220 @@ export function getCustomCommodityTimeSeries(
       return a.kodeKomoditas.localeCompare(b.kodeKomoditas);
     });
 }
+
+export type PyramidThresholdBasis = 'ANY' | 'MOM' | 'YOY';
+
+export interface CommodityPyramidRow {
+  kodeKomoditas: string;
+  namaKomoditas: string;
+  kelompokNama: string;
+  infCount: number;
+  defCount: number;
+  totalFreq: number;
+  distinctMonthCount: number;
+  pctInfMonths: number;
+  pctDefMonths: number;
+  pctDistinctMonths: number;
+  avgPosAndil: number;
+  avgNegAndil: number;
+  maxPosAndil: number;
+  deepestNegAndil: number;
+  maxPosAndilMom: number;
+  maxPosAndilYoy: number;
+  minNegAndilMom: number;
+  minNegAndilYoy: number;
+  infMonths: string[];
+  defMonths: string[];
+}
+
+export function getCommodityPyramidAnalysis(
+  records: RilisInflasiRecord[],
+  kodeKota: string,
+  startSerial: number,
+  endSerial: number,
+  basis: PyramidThresholdBasis = 'ANY',
+  threshold = 0.01
+): {
+  totalAvailableMonths: number;
+  rows: CommodityPyramidRow[];
+} {
+  const minS = Math.min(startSerial, endSerial);
+  const maxS = Math.max(startSerial, endSerial);
+
+  const scoped = records.filter((r) => {
+    if (r.kodeKota !== kodeKota || r.flag !== 3) return false;
+    const s = r.tahun * 12 + (r.bulan - 1);
+    return s >= minS && s <= maxS;
+  });
+
+  const byMonth = new Map<string, { tahun: number; bulan: number; items: RilisInflasiRecord[] }>();
+  for (const r of scoped) {
+    const key = `${r.tahun}-${String(r.bulan).padStart(2, '0')}`;
+    let bucket = byMonth.get(key);
+    if (!bucket) {
+      bucket = { tahun: r.tahun, bulan: r.bulan, items: [] };
+      byMonth.set(key, bucket);
+    }
+    bucket.items.push(r);
+  }
+
+  const totalAvailableMonths = byMonth.size;
+  if (totalAvailableMonths === 0) {
+    return { totalAvailableMonths: 0, rows: [] };
+  }
+
+  const stats = new Map<
+    string,
+    {
+      kodeKomoditas: string;
+      namaKomoditas: string;
+      kelompokNama: string;
+      infCount: number;
+      defCount: number;
+      distinctMonths: Set<string>;
+      sumPosAndil: number;
+      sumNegAndil: number;
+      maxPosAndil: number;
+      deepestNegAndil: number;
+      maxPosAndilMom: number;
+      maxPosAndilYoy: number;
+      minNegAndilMom: number;
+      minNegAndilYoy: number;
+      infMonths: string[];
+      defMonths: string[];
+    }
+  >();
+
+  const ensureEntry = (r: RilisInflasiRecord) => {
+    let e = stats.get(r.kodeKomoditas);
+    if (!e) {
+      e = {
+        kodeKomoditas: r.kodeKomoditas,
+        namaKomoditas: r.namaKomoditas,
+        kelompokNama: r.kelompokNama,
+        infCount: 0,
+        defCount: 0,
+        distinctMonths: new Set<string>(),
+        sumPosAndil: 0,
+        sumNegAndil: 0,
+        maxPosAndil: 0,
+        deepestNegAndil: 0,
+        maxPosAndilMom: 0,
+        maxPosAndilYoy: 0,
+        minNegAndilMom: 0,
+        minNegAndilYoy: 0,
+        infMonths: [],
+        defMonths: [],
+      };
+      stats.set(r.kodeKomoditas, e);
+    }
+    return e;
+  };
+
+  const sortedMonthKeys = Array.from(byMonth.keys()).sort();
+  for (const mKey of sortedMonthKeys) {
+    const bucket = byMonth.get(mKey)!;
+    const label = formatShortBulanTahun(bucket.tahun, bucket.bulan);
+
+    // Deduplicate per commodity within the same month just in case
+    const byCommInMonth = new Map<string, RilisInflasiRecord>();
+    for (const r of bucket.items) {
+      byCommInMonth.set(r.kodeKomoditas, r);
+    }
+
+    for (const r of byCommInMonth.values()) {
+      const mom = Number.isFinite(r.andilMom) ? r.andilMom : 0;
+      const yoy = Number.isFinite(r.andilYoy) ? r.andilYoy : 0;
+
+      const isInf =
+        basis === 'MOM'
+          ? mom > threshold
+          : basis === 'YOY'
+          ? yoy > threshold
+          : mom > threshold || yoy > threshold;
+
+      const isDef =
+        basis === 'MOM'
+          ? mom < -threshold
+          : basis === 'YOY'
+          ? yoy < -threshold
+          : mom < -threshold || yoy < -threshold;
+
+      if (!isInf && !isDef) continue;
+
+      const e = ensureEntry(r);
+      e.distinctMonths.add(mKey);
+
+      if (isInf) {
+        const posVal =
+          basis === 'MOM'
+            ? mom
+            : basis === 'YOY'
+            ? yoy
+            : Math.max(mom > threshold ? mom : 0, yoy > threshold ? yoy : 0);
+        e.infCount++;
+        e.sumPosAndil += posVal;
+        if (posVal > e.maxPosAndil) e.maxPosAndil = posVal;
+        if (mom > e.maxPosAndilMom) e.maxPosAndilMom = mom;
+        if (yoy > e.maxPosAndilYoy) e.maxPosAndilYoy = yoy;
+        e.infMonths.push(label);
+      }
+
+      if (isDef) {
+        const negVal =
+          basis === 'MOM'
+            ? mom
+            : basis === 'YOY'
+            ? yoy
+            : Math.min(mom < -threshold ? mom : 0, yoy < -threshold ? yoy : 0);
+        e.defCount++;
+        e.sumNegAndil += negVal;
+        if (negVal < e.deepestNegAndil) e.deepestNegAndil = negVal;
+        if (mom < e.minNegAndilMom) e.minNegAndilMom = mom;
+        if (yoy < e.minNegAndilYoy) e.minNegAndilYoy = yoy;
+        e.defMonths.push(label);
+      }
+    }
+  }
+
+  const rows: CommodityPyramidRow[] = Array.from(stats.values())
+    .map((e) => {
+      const totalFreq = e.infCount + e.defCount;
+      const distinctMonthCount = e.distinctMonths.size;
+      return {
+        kodeKomoditas: e.kodeKomoditas,
+        namaKomoditas: e.namaKomoditas,
+        kelompokNama: e.kelompokNama,
+        infCount: e.infCount,
+        defCount: e.defCount,
+        totalFreq,
+        distinctMonthCount,
+        pctInfMonths: (e.infCount / totalAvailableMonths) * 100,
+        pctDefMonths: (e.defCount / totalAvailableMonths) * 100,
+        pctDistinctMonths: (distinctMonthCount / totalAvailableMonths) * 100,
+        avgPosAndil: e.infCount > 0 ? e.sumPosAndil / e.infCount : 0,
+        avgNegAndil: e.defCount > 0 ? e.sumNegAndil / e.defCount : 0,
+        maxPosAndil: e.maxPosAndil,
+        deepestNegAndil: e.deepestNegAndil,
+        maxPosAndilMom: e.maxPosAndilMom,
+        maxPosAndilYoy: e.maxPosAndilYoy,
+        minNegAndilMom: e.minNegAndilMom,
+        minNegAndilYoy: e.minNegAndilYoy,
+        infMonths: e.infMonths,
+        defMonths: e.defMonths,
+      };
+    })
+    .sort((a, b) => {
+      if (b.totalFreq !== a.totalFreq) return b.totalFreq - a.totalFreq;
+      if (b.distinctMonthCount !== a.distinctMonthCount) {
+        return b.distinctMonthCount - a.distinctMonthCount;
+      }
+      const extA = Math.max(a.maxPosAndil, Math.abs(a.deepestNegAndil));
+      const extB = Math.max(b.maxPosAndil, Math.abs(b.deepestNegAndil));
+      if (extB !== extA) return extB - extA;
+      return a.kodeKomoditas.localeCompare(b.kodeKomoditas);
+    });
+
+  return { totalAvailableMonths, rows };
+}
+

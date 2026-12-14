@@ -19,12 +19,20 @@ interface PaparanChartsSectionProps {
   records: RilisInflasiRecord[];
   filter: GlobalRilisFilter;
   selectedKalbarRegion: string;
+  startSerial?: number;
+  endSerial?: number;
+  rangeLabel?: string;
+  sectionNumber?: number;
 }
 
 export const PaparanChartsSection: React.FC<PaparanChartsSectionProps> = ({
   records,
   filter,
   selectedKalbarRegion,
+  startSerial,
+  endSerial,
+  rangeLabel,
+  sectionNumber = 6,
 }) => {
   const lineSvgRef = useRef<SVGSVGElement | null>(null);
   const kelSvgRef = useRef<SVGSVGElement | null>(null);
@@ -61,7 +69,14 @@ export const PaparanChartsSection: React.FC<PaparanChartsSectionProps> = ({
       }
     }
 
-    const sortedKeys = Array.from(periodKeys).sort();
+    const sortedKeys = Array.from(periodKeys).sort().filter((k) => {
+      if (startSerial === undefined || endSerial === undefined) return true;
+      const [y, m] = k.split('-').map(Number);
+      const s = y * 12 + (m - 1);
+      const minS = Math.min(startSerial, endSerial);
+      const maxS = Math.max(startSerial, endSerial);
+      return s >= minS && s <= maxS;
+    });
     return sortedKeys.map((k) => {
       const [y, m] = k.split('-').map(Number);
       const reg = regionMap.get(k);
@@ -73,7 +88,7 @@ export const PaparanChartsSection: React.FC<PaparanChartsSectionProps> = ({
         provVal: prov ? (lineMetric === 'MOM' ? prov.infMom : prov.infYoy) : null,
       };
     });
-  }, [records, selectedKalbarRegion, isViewingProvince, lineMetric]);
+  }, [records, selectedKalbarRegion, isViewingProvince, lineMetric, startSerial, endSerial]);
 
   const hasProvComparison = !isViewingProvince && lineSeries.some((d) => d.provVal !== null);
 
@@ -468,7 +483,7 @@ export const PaparanChartsSection: React.FC<PaparanChartsSectionProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-bold text-slate-900">
-            6. Grafik & Tabel Standar Siap Paparan ({periodLabel})
+            {sectionNumber}. Grafik &amp; Tabel Standar Siap Paparan ({periodLabel})
           </h3>
           <p className="text-xs text-slate-500">
             Klik tombol <strong>Download PNG</strong> pada setiap grafik untuk mengunduh gambar beresolusi tinggi siap tempel ke slide paparan.
@@ -485,7 +500,7 @@ export const PaparanChartsSection: React.FC<PaparanChartsSectionProps> = ({
               {hasProvComparison ? ' vs Prov. Kalimantan Barat' : ''})
             </h4>
             <p className="text-[11px] text-slate-500">
-              Deret waktu bulanan lintas tahun ({lineSeries.length} titik periode tersedia)
+              {rangeLabel ? `Rentang: ${rangeLabel} · ` : ''}Deret waktu bulanan lintas tahun ({lineSeries.length} titik periode tersedia)
             </p>
           </div>
           <div className="flex items-center gap-2">

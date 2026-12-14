@@ -139,3 +139,318 @@ export async function downloadSvgChartAsPng(params: {
     URL.revokeObjectURL(url);
   }
 }
+
+export interface PngTableColumn {
+  key: string;
+  codeLabel?: string;
+  label: string;
+  align: 'left' | 'center' | 'right';
+  minWidth?: number;
+  highlightHeader?: boolean;
+}
+
+export interface PngTableCell {
+  text: string;
+  color?: string;
+  bgColor?: string;
+  bold?: boolean;
+  mono?: boolean;
+}
+
+/**
+ * High-DPI PNG exporter for wide/sticky data tables (such as Tabel Jejer).
+ * Renders every row and column onto a 2x scaled canvas so nothing is clipped by scroll containers.
+ */
+export function downloadStructuredTableAsPng(params: {
+  fileName: string;
+  title: string;
+  subtitle?: string;
+  groupHeader?: {
+    startColIndex: number;
+    label: string;
+    bgColor?: string;
+    textColor?: string;
+  };
+  headerTheme?: 'amber' | 'slate';
+  columns: PngTableColumn[];
+  rows: Array<{
+    cells: PngTableCell[];
+    topBorderColor?: string;
+  }>;
+  footerNote?: string;
+}): void {
+  const {
+    fileName,
+    title,
+    subtitle,
+    groupHeader,
+    headerTheme = 'amber',
+    columns,
+    rows,
+    footerNote = 'Sumber: Monitoring Inflasi IHK Kalbar (6100) — Dihasilkan siap paparan',
+  } = params;
+
+  if (columns.length === 0) return;
+
+  const measureCanvas = document.createElement('canvas');
+  const mCtx = measureCanvas.getContext('2d');
+  if (!mCtx) return;
+
+  const uiFont = '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
+  const monoFont = '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace';
+
+  // Compute exact width per column
+  const colWidths = columns.map((col, colIdx) => {
+    let maxW = col.minWidth ?? 96;
+
+    mCtx.font = `700 11.5px ${uiFont}`;
+    const labelW = mCtx.measureText(col.label).width + 24;
+    if (labelW > maxW) maxW = labelW;
+
+    if (col.codeLabel) {
+      mCtx.font = `700 11.5px ${monoFont}`;
+      const codeW = mCtx.measureText(col.codeLabel).width + 24;
+      if (codeW > maxW) maxW = codeW;
+    }
+
+    for (const row of rows) {
+      const cell = row.cells[colIdx];
+      if (!cell || !cell.text) continue;
+      mCtx.font = `${cell.bold ? '700' : '500'} 11.5px ${cell.mono ? monoFont : uiFont}`;
+      const cellW = mCtx.measureText(cell.text).width + 22;
+      if (cellW > maxW) maxW = cellW;
+    }
+
+    return Math.min(Math.ceil(maxW), 340);
+  });
+
+  const tableW = colWidths.reduce((s, w) => s + w, 0);
+  const padX = 28;
+  const titleH = subtitle ? 64 : 44;
+  const hasGroup = Boolean(groupHeader && groupHeader.startColIndex < columns.length);
+  const groupRowH = hasGroup ? 28 : 0;
+  const colHeaderH = columns.some((c) => c.codeLabel) ? 42 : 34;
+  const headerTotalH = groupRowH + colHeaderH;
+  const rowH = 26;
+  const footerH = 30;
+
+  const totalW = Math.max(tableW + padX * 2, 720);
+  const totalH = titleH + headerTotalH + Math.max(1, rows.length) * rowH + footerH;
+  const scale = 2;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(totalW * scale);
+  canvas.height = Math.round(totalH * scale);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  ctx.scale(scale, scale);
+
+  // Crisp white background
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, totalW, totalH);
+
+  // Title & subtitle
+  ctx.fillStyle = '#0f172a';
+  ctx.font = `700 16px ${uiFont}`;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillText(title, padX, 22);
+
+  if (subtitle) {
+    ctx.fillStyle = '#475569';
+    ctx.font = `500 11.5px ${uiFont}`;
+    ctx.fillText(subtitle, padX, 44);
+  }
+
+  const tableTop = titleH;
+  const startX = padX;
+
+  // Column x offsets
+  const colX: number[] = [];
+  let accX = startX;
+  for (const w of colWidths) {
+    colX.push(accX);
+    accX += w;
+  }
+
+  // Draw headers
+  if (hasGroup && groupHeader) {
+    const gStart = groupHeader.startColIndex;
+    const leftFrozenW = colWidths.slice(0, gStart).reduce((s, w) => s + w, 0);
+    const groupW = tableW - leftFrozenW;
+
+    // Left frozen columns span both header rows
+    for (let i = 0; i < gStart; i++) {
+      const x = colX[i];
+      const w = colWidths[i];
+      ctx.fillStyle = '#f1f5f9';
+      ctx.fillRect(x, tableTop, w, headerTotalH);
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x, tableTop, w, headerTotalH);
+
+      ctx.fillStyle = '#0f172a';
+      ctx.font = `700 11.5px ${uiFont}`;
+      ctx.textAlign = columns[i].align;
+      const textX =
+        columns[i].align === 'left'
+          ? x + 10
+          : columns[i].align === 'center'
+          ? x + w / 2
+          : x + w - 10;
+      ctx.fillText(columns[i].label, textX, tableTop + headerTotalH / 2);
+    }
+
+    // Group banner row
+    const gx = colX[gStart];
+    ctx.fillStyle = groupHeader.bgColor ?? '#fbbf24';
+    ctx.fillRect(gx, tableTop, groupW, groupRowH);
+    ctx.strokeStyle = '#d97706';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(gx, tableTop, groupW, groupRowH);
+
+    ctx.fillStyle = groupHeader.textColor ?? '#0f172a';
+    ctx.font = `700 12px ${uiFont}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(groupHeader.label, gx + groupW / 2, tableTop + groupRowH / 2);
+
+    // Subheader cells
+    for (let i = gStart; i < columns.length; i++) {
+      const col = columns[i];
+      const x = colX[i];
+      const w = colWidths[i];
+      const y = tableTop + groupRowH;
+
+      ctx.fillStyle = col.highlightHeader ? '#fde68a' : '#fef3c7';
+      ctx.fillRect(x, y, w, colHeaderH);
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x, y, w, colHeaderH);
+
+      if (col.codeLabel) {
+        ctx.fillStyle = '#0f172a';
+        ctx.font = `700 11.5px ${monoFont}`;
+        ctx.textAlign = 'right';
+        ctx.fillText(col.codeLabel, x + w - 10, y + 14);
+
+        ctx.fillStyle = '#475569';
+        ctx.font = `600 10px ${uiFont}`;
+        ctx.fillText(col.label, x + w - 10, y + 29);
+      } else {
+        ctx.fillStyle = '#0f172a';
+        ctx.font = `700 11.5px ${uiFont}`;
+        ctx.textAlign = col.align;
+        const textX = col.align === 'left' ? x + 10 : col.align === 'center' ? x + w / 2 : x + w - 10;
+        ctx.fillText(col.label, textX, y + colHeaderH / 2);
+      }
+    }
+  } else {
+    // Single-row header (e.g., SBH 20 table)
+    for (let i = 0; i < columns.length; i++) {
+      const col = columns[i];
+      const x = colX[i];
+      const w = colWidths[i];
+      const isSlate = headerTheme === 'slate';
+
+      ctx.fillStyle = isSlate
+        ? col.highlightHeader
+          ? '#0c4a6e'
+          : '#0f172a'
+        : col.highlightHeader
+        ? '#fde68a'
+        : '#fef3c7';
+      ctx.fillRect(x, tableTop, w, headerTotalH);
+      ctx.strokeStyle = isSlate ? '#334155' : '#cbd5e1';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x, tableTop, w, headerTotalH);
+
+      const textColor = isSlate ? '#ffffff' : '#0f172a';
+      const subTextColor = isSlate ? '#cbd5e1' : '#475569';
+
+      if (col.codeLabel) {
+        ctx.fillStyle = subTextColor;
+        ctx.font = `700 10.5px ${monoFont}`;
+        ctx.textAlign = 'right';
+        ctx.fillText(col.codeLabel, x + w - 10, tableTop + 14);
+
+        ctx.fillStyle = textColor;
+        ctx.font = `700 11.5px ${uiFont}`;
+        ctx.fillText(col.label, x + w - 10, tableTop + 29);
+      } else {
+        ctx.fillStyle = textColor;
+        ctx.font = `700 11.5px ${uiFont}`;
+        ctx.textAlign = col.align;
+        const textX = col.align === 'left' ? x + 10 : col.align === 'center' ? x + w / 2 : x + w - 10;
+        ctx.fillText(col.label, textX, tableTop + headerTotalH / 2);
+      }
+    }
+  }
+
+  // Draw data rows
+  const dataTop = tableTop + headerTotalH;
+  rows.forEach((row, rIdx) => {
+    const y = dataTop + rIdx * rowH;
+
+    columns.forEach((col, cIdx) => {
+      const cell = row.cells[cIdx] ?? { text: '' };
+      const x = colX[cIdx];
+      const w = colWidths[cIdx];
+
+      ctx.fillStyle = cell.bgColor ?? '#ffffff';
+      ctx.fillRect(x, y, w, rowH);
+
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x, y, w, rowH);
+
+      if (cell.text) {
+        ctx.fillStyle = cell.color ?? '#0f172a';
+        ctx.font = `${cell.bold ? '700' : '500'} 11.5px ${cell.mono ? monoFont : uiFont}`;
+        ctx.textAlign = col.align;
+        const textX = col.align === 'left' ? x + 10 : col.align === 'center' ? x + w / 2 : x + w - 10;
+        ctx.fillText(cell.text, textX, y + rowH / 2, w - 16);
+      }
+    });
+
+    if (row.topBorderColor) {
+      ctx.strokeStyle = row.topBorderColor;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(startX, y);
+      ctx.lineTo(startX + tableW, y);
+      ctx.stroke();
+    }
+  });
+
+  // Separator after left frozen columns if grouped
+  if (hasGroup && groupHeader && groupHeader.startColIndex > 0) {
+    const divX = colX[groupHeader.startColIndex];
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(divX, tableTop);
+    ctx.lineTo(divX, dataTop + rows.length * rowH);
+    ctx.stroke();
+  }
+
+  // Outer frame border
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 1.2;
+  ctx.strokeRect(startX, tableTop, tableW, headerTotalH + rows.length * rowH);
+
+  // Footer
+  ctx.fillStyle = '#64748b';
+  ctx.font = `500 10.5px ${uiFont}`;
+  ctx.textAlign = 'left';
+  ctx.fillText(footerNote, padX, totalH - 14);
+
+  const pngUrl = canvas.toDataURL('image/png');
+  const a = document.createElement('a');
+  a.href = pngUrl;
+  a.download = fileName.endsWith('.png') ? fileName : `${fileName}.png`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+

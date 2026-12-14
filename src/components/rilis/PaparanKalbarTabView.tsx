@@ -13,11 +13,13 @@ import {
 } from '../../utils/rilisInflasiAnalytics';
 import {
   formatFullBulanTahun,
+  formatShortBulanTahun,
   KALBAR_PROVINCE_CODE,
 } from '../../utils/rilisInflasiParser';
 import { formatAndil, formatIndex, formatNumber, formatSignedPct } from '../../utils/formatters';
 import { exportTableToXlsx } from '../../utils/rilisExcelAndChartExport';
 import { PaparanChartsSection } from './PaparanChartsSection';
+import { PaparanPyramidChart } from './PaparanPyramidChart';
 
 interface PaparanKalbarTabViewProps {
   records: RilisInflasiRecord[];
@@ -53,8 +55,28 @@ export const PaparanKalbarTabView: React.FC<PaparanKalbarTabViewProps> = ({
   // 3.2 Annual drivers direction
   const [annualDir, setAnnualDir] = useState<'INF' | 'DEF' | 'NET'>('INF');
 
-  // 3.3 & 3.4 Frequency range & threshold
-  const [freqRangeMode, setFreqRangeMode] = useState<'ALL' | 'LAST_12' | 'ACTIVE_YEAR'>('ALL');
+  // 3.3 & 3.4 Customizable analysis period range & Top-N
+  const chronologicalPeriods = useMemo(
+    () => [...availablePeriods].reverse(),
+    [availablePeriods]
+  );
+
+  const toPeriodKey = (tahun: number, bulan: number) =>
+    `${tahun}-${String(bulan).padStart(2, '0')}`;
+
+  const parsePeriodKey = (key: string): { tahun: number; bulan: number } | null => {
+    const [yStr, mStr] = key.split('-');
+    const tahun = Number(yStr);
+    const bulan = Number(mStr);
+    if (!Number.isFinite(tahun) || !Number.isFinite(bulan) || bulan < 1 || bulan > 12) {
+      return null;
+    }
+    return { tahun, bulan };
+  };
+
+  const [freqRangeMode, setFreqRangeMode] = useState<'ALL' | 'LAST_12' | 'ACTIVE_YEAR' | 'CUSTOM'>('ALL');
+  const [customStartKey, setCustomStartKey] = useState<string>('');
+  const [customEndKey, setCustomEndKey] = useState<string>('');
   const [freqTopN, setFreqTopN] = useState<number>(10);
 
   // 3.5 Custom multi-commodity generator
@@ -85,30 +107,73 @@ export const PaparanKalbarTabView: React.FC<PaparanKalbarTabViewProps> = ({
     [records, filter.tahun, activeRegion, filter.indicator, annualDir]
   );
 
+  const oldestPeriod = chronologicalPeriods[0];
+  const newestPeriod = chronologicalPeriods[chronologicalPeriods.length - 1];
+
+  const effectiveStartKey = useMemo(() => {
+    if (freqRangeMode === 'CUSTOM' && customStartKey) return customStartKey;
+    if (freqRangeMode === 'ACTIVE_YEAR') return toPeriodKey(filter.tahun, 1);
+    if (freqRangeMode === 'LAST_12') {
+      const s = filter.tahun * 12 + (filter.bulan - 1) - 11;
+      const y = Math.floor(s / 12);
+      const m = (s % 12) + 1;
+      return toPeriodKey(y, m);
+    }
+    return oldestPeriod ? toPeriodKey(oldestPeriod.tahun, oldestPeriod.bulan) : toPeriodKey(2024, 1);
+  }, [freqRangeMode, customStartKey, filter.tahun, filter.bulan, oldestPeriod]);
+
+  const effectiveEndKey = useMemo(() => {
+    if (freqRangeMode === 'CUSTOM' && customEndKey) return customEndKey;
+    if (freqRangeMode === 'ACTIVE_YEAR') return toPeriodKey(filter.tahun, 12);
+    if (freqRangeMode === 'LAST_12') return toPeriodKey(filter.tahun, filter.bulan);
+    return newestPeriod ? toPeriodKey(newestPeriod.tahun, newestPeriod.bulan) : toPeriodKey(filter.tahun, filter.bulan);
+  }, [freqRangeMode, customEndKey, filter.tahun, filter.bulan, newestPeriod]);
+
   const { startSerial, endSerial, rangeLabel } = useMemo(() => {
-    const activeSerial = filter.tahun * 12 + (filter.bulan - 1);
+    const startParsed = parsePeriodKey(effectiveStartKey) ?? { tahun: 2024, bulan: 1 };
+    const endParsed = parsePeriodKey(effectiveEndKey) ?? { tahun: filter.tahun, bulan: filter.bulan };
+    const rawS = startParsed.tahun * 12 + (startParsed.bulan - 1);
+    const rawE = endParsed.tahun * 12 + (endParsed.bulan - 1);
+    const minS = Math.min(rawS, rawE);
+    const maxS = Math.max(rawS, rawE);
+
+    const minY = Math.floor(minS / 12);
+    const minM = (minS % 12) + 1;
+    const maxY = Math.floor(maxS / 12);
+    const maxM = (maxS % 12) + 1;
+
+    const spanLabel = `${formatShortBulanTahun(minY, minM)} – ${formatShortBulanTahun(maxY, maxM)}`;
     if (freqRangeMode === 'ACTIVE_YEAR') {
-      return {
-        startSerial: filter.tahun * 12,
-        endSerial: filter.tahun * 12 + 11,
-        rangeLabel: `Tahun ${filter.tahun}`,
-      };
+      return { startSerial: minS, endSerial: maxS, rangeLabel: `Tahun ${filter.tahun} (${spanLabel})` };
     }
     if (freqRangeMode === 'LAST_12') {
-      return {
-        startSerial: activeSerial - 11,
-        endSerial: activeSerial,
-        rangeLabel: `12 Bulan s.d. ${formatFullBulanTahun(filter.tahun, filter.bulan)}`,
-      };
+      return { startSerial: minS, endSerial: maxS, rangeLabel: `12 Bulan Terakhir (${spanLabel})` };
     }
-    const oldest = availablePeriods[availablePeriods.length - 1];
-    const newest = availablePeriods[0];
-    return {
-      startSerial: oldest ? oldest.tahun * 12 + (oldest.bulan - 1) : 2024 * 12,
-      endSerial: newest ? newest.tahun * 12 + (newest.bulan - 1) : activeSerial,
-      rangeLabel: 'Seluruh Rentang Database',
-    };
-  }, [freqRangeMode, filter.tahun, filter.bulan, availablePeriods]);
+    if (freqRangeMode === 'ALL') {
+      return { startSerial: minS, endSerial: maxS, rangeLabel: `Seluruh Database (${spanLabel})` };
+    }
+    return { startSerial: minS, endSerial: maxS, rangeLabel: `Custom (${spanLabel})` };
+  }, [effectiveStartKey, effectiveEndKey, freqRangeMode, filter.tahun]);
+
+  const applyPresetRange = (mode: 'ALL' | 'LAST_12' | 'ACTIVE_YEAR') => {
+    setFreqRangeMode(mode);
+    if (mode === 'ALL') {
+      if (oldestPeriod) setCustomStartKey(toPeriodKey(oldestPeriod.tahun, oldestPeriod.bulan));
+      if (newestPeriod) setCustomEndKey(toPeriodKey(newestPeriod.tahun, newestPeriod.bulan));
+    } else if (mode === 'ACTIVE_YEAR') {
+      const yearPeriods = chronologicalPeriods.filter((p) => p.tahun === filter.tahun);
+      const first = yearPeriods[0];
+      const last = yearPeriods[yearPeriods.length - 1];
+      setCustomStartKey(first ? toPeriodKey(first.tahun, first.bulan) : toPeriodKey(filter.tahun, 1));
+      setCustomEndKey(last ? toPeriodKey(last.tahun, last.bulan) : toPeriodKey(filter.tahun, 12));
+    } else if (mode === 'LAST_12') {
+      const s = filter.tahun * 12 + (filter.bulan - 1) - 11;
+      const y = Math.floor(s / 12);
+      const m = (s % 12) + 1;
+      setCustomStartKey(toPeriodKey(y, m));
+      setCustomEndKey(toPeriodKey(filter.tahun, filter.bulan));
+    }
+  };
 
   const frequencyData = useMemo(
     () =>
@@ -123,10 +188,13 @@ export const PaparanKalbarTabView: React.FC<PaparanKalbarTabViewProps> = ({
     [records, activeRegion, filter.indicator, startSerial, endSerial, freqTopN]
   );
 
-  const customSeriesRows = useMemo(
-    () => getCustomCommodityTimeSeries(records, activeRegion, selectedCustomCodes),
-    [records, activeRegion, selectedCustomCodes]
-  );
+  const customSeriesRows = useMemo(() => {
+    const allRows = getCustomCommodityTimeSeries(records, activeRegion, selectedCustomCodes);
+    return allRows.filter((r) => {
+      const s = r.tahun * 12 + (r.bulan - 1);
+      return s >= startSerial && s <= endSerial;
+    });
+  }, [records, activeRegion, selectedCustomCodes, startSerial, endSerial]);
 
   const customCrossKalbarRows = useMemo(() => {
     if (selectedCustomCodes.length === 0) return [];
@@ -212,6 +280,95 @@ export const PaparanKalbarTabView: React.FC<PaparanKalbarTabViewProps> = ({
               </option>
             ))}
           </select>
+        </div>
+      </div>
+
+      {/* Custom Period Range Analysis Bar */}
+      <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="text-xs font-bold text-slate-900">
+            Rentang Periode Analisis Kustom
+          </div>
+          <div className="text-[11px] text-slate-500">
+            Mengatur rentang bulan untuk Piramida Komoditas, Frekuensi Kemunculan, Tabel Custom Deret Waktu, dan Grafik Tren ({rangeLabel} · {frequencyData.totalAvailableMonths} bulan data).
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-md bg-slate-100 p-0.5">
+            {(
+              [
+                { id: 'ALL', label: 'Semua' },
+                { id: 'LAST_12', label: '12 Bln' },
+                { id: 'ACTIVE_YEAR', label: `Tahun ${filter.tahun}` },
+              ] as const
+            ).map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => applyPresetRange(p.id)}
+                className={`rounded px-2.5 py-1 text-xs font-semibold whitespace-nowrap ${
+                  freqRangeMode === p.id
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <label htmlFor="paparan-start-period" className="text-[11px] font-semibold text-slate-600">
+              Dari:
+            </label>
+            <select
+              id="paparan-start-period"
+              value={effectiveStartKey}
+              onChange={(e) => {
+                const nextStart = e.target.value;
+                setCustomStartKey(nextStart);
+                if (!customEndKey) setCustomEndKey(effectiveEndKey);
+                setFreqRangeMode('CUSTOM');
+              }}
+              className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none"
+            >
+              {chronologicalPeriods.map((p) => {
+                const key = toPeriodKey(p.tahun, p.bulan);
+                return (
+                  <option key={`start-${key}`} value={key}>
+                    {formatFullBulanTahun(p.tahun, p.bulan)}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <label htmlFor="paparan-end-period" className="text-[11px] font-semibold text-slate-600">
+              Sampai:
+            </label>
+            <select
+              id="paparan-end-period"
+              value={effectiveEndKey}
+              onChange={(e) => {
+                const nextEnd = e.target.value;
+                setCustomEndKey(nextEnd);
+                if (!customStartKey) setCustomStartKey(effectiveStartKey);
+                setFreqRangeMode('CUSTOM');
+              }}
+              className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none"
+            >
+              {chronologicalPeriods.map((p) => {
+                const key = toPeriodKey(p.tahun, p.bulan);
+                return (
+                  <option key={`end-${key}`} value={key}>
+                    {formatFullBulanTahun(p.tahun, p.bulan)}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
         </div>
       </div>
 
@@ -469,45 +626,39 @@ export const PaparanKalbarTabView: React.FC<PaparanKalbarTabViewProps> = ({
         </div>
       </section>
 
-      {/* Shared Frequency Range & Top-N Controls */}
-      <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="text-xs font-semibold text-slate-700">
-          Parameter Analisis Konsistensi & Frekuensi Kemunculan ({rangeLabel} · {frequencyData.totalAvailableMonths} bulan tersedia):
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={freqRangeMode}
-            onChange={(e) => setFreqRangeMode(e.target.value as 'ALL' | 'LAST_12' | 'ACTIVE_YEAR')}
-            className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800"
-          >
-            <option value="ALL">Seluruh Rentang Database</option>
-            <option value="LAST_12">12 Bulan Terakhir</option>
-            <option value="ACTIVE_YEAR">Tahun {filter.tahun} Saja</option>
-          </select>
-          <select
-            value={freqTopN}
-            onChange={(e) => setFreqTopN(Number(e.target.value))}
-            className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800"
-          >
-            <option value={5}>Masuk Top 5 per Bulan</option>
-            <option value={10}>Masuk Top 10 per Bulan</option>
-            <option value={15}>Masuk Top 15 per Bulan</option>
-          </select>
-        </div>
-      </div>
+      {/* 3.3 Chart Piramida Frekuensi Komoditas (|Andil| > 0,01) */}
+      <PaparanPyramidChart
+        records={records}
+        activeRegion={activeRegion}
+        activeRegionName={activeRegionName}
+        startSerial={startSerial}
+        endSerial={endSerial}
+        rangeLabel={rangeLabel}
+      />
 
-      {/* 3.3 Tabel Komoditas yang Sering Muncul sebagai Pendorong */}
+      {/* 3.4 Tabel Komoditas yang Sering Muncul sebagai Pendorong */}
       <section className="rounded-lg border border-slate-200 bg-white">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
           <div>
             <h4 className="text-sm font-bold text-slate-900">
-              3. Tabel Komoditas yang Sering Muncul sebagai Pendorong ({indicatorLabel}) — {activeRegionName}
+              4. Tabel Komoditas yang Sering Muncul sebagai Pendorong ({indicatorLabel}) — {activeRegionName}
             </h4>
             <p className="text-xs text-slate-500">
-              Menampilkan komoditas konsisten beserta daftar bulan kemunculannya sebagai Top {freqTopN} pendorong inflasi/deflasi.
+              Menampilkan komoditas konsisten pada rentang {rangeLabel} ({frequencyData.totalAvailableMonths} bulan) beserta daftar bulan kemunculannya sebagai Top {freqTopN}.
             </p>
           </div>
-          <button
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filter Top-N Kemunculan per Bulan"
+              value={freqTopN}
+              onChange={(e) => setFreqTopN(Number(e.target.value))}
+              className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800"
+            >
+              <option value={5}>Masuk Top 5 per Bulan</option>
+              <option value={10}>Masuk Top 10 per Bulan</option>
+              <option value={15}>Masuk Top 15 per Bulan</option>
+            </select>
+            <button
             type="button"
             onClick={() =>
               exportTableToXlsx({
@@ -540,6 +691,7 @@ export const PaparanKalbarTabView: React.FC<PaparanKalbarTabViewProps> = ({
             <Download className="h-3.5 w-3.5" />
             <span>Export Excel (.xlsx)</span>
           </button>
+          </div>
         </div>
 
         <div className="overflow-x-auto max-h-[420px]">
@@ -585,7 +737,7 @@ export const PaparanKalbarTabView: React.FC<PaparanKalbarTabViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
           <div>
             <h4 className="text-sm font-bold text-slate-900">
-              4. Tabel Frekuensi Kemunculan Komoditas (Berapa Kali Muncul sebagai Pendorong)
+              5. Tabel Frekuensi Kemunculan Komoditas (Berapa Kali Muncul sebagai Pendorong)
             </h4>
             <p className="text-xs text-slate-500">
               Total {frequencyData.rows.length} komoditas pernah masuk Top {freqTopN} dalam {frequencyData.totalAvailableMonths} bulan ({rangeLabel}).
@@ -695,7 +847,7 @@ export const PaparanKalbarTabView: React.FC<PaparanKalbarTabViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
           <div>
             <h4 className="text-sm font-bold text-slate-900">
-              5. Generator Tabel Custom per Komoditas (Multi-Select)
+              6. Generator Tabel Custom per Komoditas (Multi-Select)
             </h4>
             <p className="text-xs text-slate-500">
               Pilih satu atau beberapa komoditas untuk menyusun tabel perkembangan deret waktu atau perbandingan antar-Kab/Kota se-Kalbar.
@@ -948,11 +1100,15 @@ export const PaparanKalbarTabView: React.FC<PaparanKalbarTabViewProps> = ({
         </div>
       </section>
 
-      {/* 3.6 Grafik & Tabel Standar Siap Paparan */}
+      {/* 3.7 Grafik & Tabel Standar Siap Paparan */}
       <PaparanChartsSection
         records={records}
         filter={filter}
         selectedKalbarRegion={activeRegion}
+        startSerial={startSerial}
+        endSerial={endSerial}
+        rangeLabel={rangeLabel}
+        sectionNumber={7}
       />
     </div>
   );

@@ -17,6 +17,8 @@ import type {
 import { buildInitialKabKotaInputs, DEFAULT_PERIOD, KAB_KOTA_CODES } from '../data/regions';
 import { calculateAllRegions } from '../utils/calculationEngine';
 import {
+  buildPreviousPeriodRespondentDataset,
+  mergePreviousPeriodDataset,
   recalculateRespondentObservation,
   summarizeRespondentRH,
 } from '../utils/excelParser';
@@ -271,13 +273,19 @@ export function useInflationStore() {
     setSupabaseError(null);
 
     try {
-      const [lkResult, logsResult, respResult, periodsResult, respPeriodsResult] = await Promise.all([
+      const [lkResult, logsResult, respResult, localArchiveList, periodsResult, respPeriodsResult] = await Promise.all([
         fetchPeriodLKFromSupabase(targetPeriod),
         fetchUploadLogsFromSupabase(targetPeriod).catch(() => null),
         fetchRespondentDatasetsFromSupabase(
           targetPeriod,
           stateRef.current.customHierarchyNodes
         ).catch(() => null),
+        loadRespondentArchiveEntriesForRange({
+          regionCodes: KAB_KOTA_CODES,
+          startPeriod: targetPeriod,
+          endPeriod: targetPeriod,
+          frequencies: ['MINGGUAN', 'DWIMINGGUAN', 'BULANAN'],
+        }).catch(() => [] as RespondentRHDataset[]),
         fetchAvailablePeriodsFromSupabase().catch(() => [] as PeriodSelection[]),
         fetchAvailableRespondentPeriodsFromSupabase().catch(() => [] as PeriodSelection[]),
       ]);
@@ -387,23 +395,37 @@ export function useInflationStore() {
         };
       });
 
+      const archiveForTarget: Record<string, RespondentRHDataset> = {};
+      for (const ds of localArchiveList) {
+        archiveForTarget[`${ds.regionCode}_${ds.frequency}`] = ds;
+      }
+
       if (respResult !== null) {
         respondentHydratedRef.current = true;
         const backfillTargets: RespondentRHDataset[] = [];
         const currentLocal = respondentDatasetsRef.current;
         const nextMerged: Record<string, RespondentRHDataset> = isPeriodSwitch ? {} : { ...currentLocal };
 
+        const samePeriodLocal: Record<string, RespondentRHDataset> = { ...archiveForTarget };
+        for (const [k, ds] of Object.entries(currentLocal)) {
+          if (
+            ds.period.year === targetPeriod.year &&
+            ds.period.month === targetPeriod.month &&
+            ds.observations.length > 0
+          ) {
+            samePeriodLocal[k] = ds;
+          }
+        }
+
         for (const [k, remoteDs] of Object.entries(respResult)) {
           const isFallbackSummary = remoteDs.fileName === 'Supabase (inflasi_harga_responden)';
-          const localDs = currentLocal[k];
+          const localDs = samePeriodLocal[k];
           const hasSamePeriodFullLocal =
             Boolean(localDs) &&
-            localDs.period.year === targetPeriod.year &&
-            localDs.period.month === targetPeriod.month &&
             Boolean(localDs.fileName) &&
             localDs.fileName !== 'Supabase (inflasi_harga_responden)';
 
-          if (isFallbackSummary && hasSamePeriodFullLocal) {
+          if (isFallbackSummary && hasSamePeriodFullLocal && localDs) {
             nextMerged[k] = localDs;
             backfillTargets.push(localDs);
           } else if (isFallbackSummary) {
@@ -413,14 +435,9 @@ export function useInflationStore() {
           }
         }
 
-        // Jika masih ada dataset lokal penuh untuk periode aktif yang belum masuk Supabase, backfill otomatis
-        for (const [k, localDs] of Object.entries(currentLocal)) {
-          if (
-            !respResult[k] &&
-            localDs.period.year === targetPeriod.year &&
-            localDs.period.month === targetPeriod.month &&
-            localDs.observations.length > 0
-          ) {
+        // Jika masih ada dataset lokal/arsip penuh untuk periode aktif yang belum masuk Supabase, backfill otomatis
+        for (const [k, localDs] of Object.entries(samePeriodLocal)) {
+          if (!respResult[k] && localDs.observations.length > 0) {
             nextMerged[k] = localDs;
             backfillTargets.push(localDs);
           }
@@ -440,6 +457,8 @@ export function useInflationStore() {
             }
           })();
         }
+      } else if (isPeriodSwitch) {
+        setRespondentDatasetsState(archiveForTarget);
       }
 
       setConnectionStatus('connected');
@@ -447,6 +466,19 @@ export function useInflationStore() {
       const msg = err instanceof Error ? err.message : 'Gagal terhubung ke Supabase.';
       setSupabaseError(msg);
       setConnectionStatus('local');
+      if (isPeriodSwitch) {
+        const localFallback = await loadRespondentArchiveEntriesForRange({
+          regionCodes: KAB_KOTA_CODES,
+          startPeriod: targetPeriod,
+          endPeriod: targetPeriod,
+          frequencies: ['MINGGUAN', 'DWIMINGGUAN', 'BULANAN'],
+        }).catch(() => [] as RespondentRHDataset[]);
+        const nextMap: Record<string, RespondentRHDataset> = {};
+        for (const ds of localFallback) {
+          nextMap[`${ds.regionCode}_${ds.frequency}`] = ds;
+        }
+        setRespondentDatasetsState(nextMap);
+      }
     }
   }, []);
 
@@ -811,41 +843,139 @@ export function useInflationStore() {
   const setRespondentDataset = useCallback(
     async (
       frequency: RespondentFrequency,
-      dataset: RespondentRHDataset
-    ): Promise<{ syncedToSupabase: boolean; savedRows: number; error?: string }> => {
+      dataset: RespondentRHDataset,
+      options?: { syncPrevMonth?: boolean }
+    ): Promise<{
+      syncedToSupabase: boolean;
+      savedRows: number;
+      error?: string;
+      prevPeriodResult?: {
+        period: PeriodSelection;
+        savedRows: number;
+        status: 'CREATED' | 'UPDATED_AUTO' | 'MERGED_EXISTING';
+        syncedToSupabase: boolean;
+        error?: string;
+      };
+    }> => {
       const scopedKey = `${dataset.regionCode}_${frequency}`;
       respondentHydratedRef.current = true;
+      respondentDatasetsRef.current = {
+        ...respondentDatasetsRef.current,
+        [scopedKey]: dataset,
+      };
       setRespondentDatasetsState((prev) => ({
         ...prev,
         [scopedKey]: dataset,
       }));
       void saveRespondentArchiveEntry(dataset);
+
+      const periodsToRegister: PeriodSelection[] = [dataset.period];
+
+      let currSynced = false;
+      let currSavedRows = dataset.observations.length;
+      let currError: string | undefined;
+
+      if (isSupabaseConfigured) {
+        setConnectionStatus('syncing');
+        setSupabaseError(null);
+        try {
+          currSavedRows = await saveRespondentDatasetToSupabase(dataset);
+          currSynced = true;
+          setConnectionStatus('connected');
+        } catch (err) {
+          currError = err instanceof Error ? err.message : 'Gagal menyimpan harga responden ke Supabase.';
+          setSupabaseError(currError);
+          setConnectionStatus('local');
+        }
+      }
+
+      let prevPeriodResult:
+        | {
+            period: PeriodSelection;
+            savedRows: number;
+            status: 'CREATED' | 'UPDATED_AUTO' | 'MERGED_EXISTING';
+            syncedToSupabase: boolean;
+            error?: string;
+          }
+        | undefined;
+
+      if (options?.syncPrevMonth) {
+        const incomingPrev = buildPreviousPeriodRespondentDataset(dataset);
+        if (incomingPrev) {
+          const localPrevMatches = await loadRespondentArchiveEntriesForRange({
+            regionCodes: [dataset.regionCode],
+            startPeriod: incomingPrev.period,
+            endPeriod: incomingPrev.period,
+            frequencies: [frequency],
+          }).catch(() => [] as RespondentRHDataset[]);
+
+          let existingPrev: RespondentRHDataset | null = localPrevMatches[0] ?? null;
+
+          if (
+            isSupabaseConfigured &&
+            (!existingPrev || existingPrev.fileName === 'Supabase (inflasi_harga_responden)')
+          ) {
+            const remotePrevMap = await fetchRespondentDatasetsFromSupabase(
+              incomingPrev.period,
+              stateRef.current.customHierarchyNodes
+            ).catch(() => null);
+            const remoteCandidate = remotePrevMap?.[scopedKey];
+            if (remoteCandidate && remoteCandidate.observations.length > 0) {
+              existingPrev = remoteCandidate;
+            }
+          }
+
+          const { merged: mergedPrev, status } = mergePreviousPeriodDataset(
+            incomingPrev,
+            existingPrev
+          );
+
+          await saveRespondentArchiveEntry(mergedPrev);
+          periodsToRegister.push(mergedPrev.period);
+
+          let prevSynced = false;
+          let prevSavedRows = mergedPrev.observations.length;
+          let prevError: string | undefined;
+
+          if (isSupabaseConfigured) {
+            try {
+              prevSavedRows = await saveRespondentDatasetToSupabase(mergedPrev);
+              prevSynced = true;
+              setConnectionStatus('connected');
+            } catch (err) {
+              prevError =
+                err instanceof Error
+                  ? err.message
+                  : 'Gagal menyimpan harga bulan lalu (N-1) ke Supabase.';
+            }
+          }
+
+          prevPeriodResult = {
+            period: mergedPrev.period,
+            savedRows: prevSavedRows,
+            status,
+            syncedToSupabase: prevSynced,
+            error: prevError,
+          };
+        }
+      }
+
       setAvailableRespondentPeriods((prev) => {
-        const exists = prev.some(
-          (p) => p.year === dataset.period.year && p.month === dataset.period.month
-        );
-        if (exists) return prev;
-        return [dataset.period, ...prev].sort((a, b) =>
+        const map = new Map<string, PeriodSelection>();
+        for (const p of [...prev, ...periodsToRegister]) {
+          map.set(`${p.year}-${p.month}`, p);
+        }
+        return Array.from(map.values()).sort((a, b) =>
           b.year !== a.year ? b.year - a.year : b.month - a.month
         );
       });
 
-      if (!isSupabaseConfigured) {
-        return { syncedToSupabase: false, savedRows: dataset.observations.length };
-      }
-
-      setConnectionStatus('syncing');
-      setSupabaseError(null);
-      try {
-        const savedRows = await saveRespondentDatasetToSupabase(dataset);
-        setConnectionStatus('connected');
-        return { syncedToSupabase: true, savedRows };
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Gagal menyimpan harga responden ke Supabase.';
-        setSupabaseError(msg);
-        setConnectionStatus('local');
-        return { syncedToSupabase: false, savedRows: dataset.observations.length, error: msg };
-      }
+      return {
+        syncedToSupabase: currSynced,
+        savedRows: currSavedRows,
+        error: currError,
+        prevPeriodResult,
+      };
     },
     []
   );
@@ -935,6 +1065,10 @@ export function useInflationStore() {
         commoditySummaries: summarizeRespondentRH(nextObservations, frequency),
       };
       respondentHydratedRef.current = true;
+      respondentDatasetsRef.current = {
+        ...respondentDatasetsRef.current,
+        [scopedKey]: nextDs,
+      };
       setRespondentDatasetsState((prev) => ({
         ...prev,
         [scopedKey]: nextDs,
@@ -969,6 +1103,10 @@ export function useInflationStore() {
         commoditySummaries: summarizeRespondentRH(nextObservations, frequency),
       };
       respondentHydratedRef.current = true;
+      respondentDatasetsRef.current = {
+        ...respondentDatasetsRef.current,
+        [scopedKey]: nextDs,
+      };
       setRespondentDatasetsState((prev) => ({
         ...prev,
         [scopedKey]: nextDs,

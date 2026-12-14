@@ -69,7 +69,7 @@ export const QualityPriceAverageModal: React.FC<QualityPriceAverageModalProps> =
   });
   const [regionScope, setRegionScope] = useState<'ACTIVE' | 'ALL'>('ACTIVE');
   const [selectedFrequencies, setSelectedFrequencies] = useState<RespondentFrequency[]>(ALL_FREQUENCIES);
-  const [method, setMethod] = useState<PriceAggregationMethod>('ARITHMETIC');
+  const [method, setMethod] = useState<PriceAggregationMethod>('GEOMETRIC');
   const [basis, setBasis] = useState<RangeAggregationBasis>('MONTHLY_AVERAGE');
 
   const [isLoading, setIsLoading] = useState(false);

@@ -27,6 +27,7 @@ import type {
 } from '../types/inflasi';
 import { formatPeriodLabel, getRegionInfo } from '../data/regions';
 import {
+  parseFlexibleNumber,
   parseRespondentObservations,
   readSpreadsheetRows,
   summarizeRespondentRH,
@@ -47,8 +48,20 @@ interface RespondentRHViewProps {
   allowedRegion: RegionCode;
   onSetDataset: (
     frequency: RespondentFrequency,
-    dataset: RespondentRHDataset
-  ) => Promise<{ syncedToSupabase: boolean; savedRows: number; error?: string }>;
+    dataset: RespondentRHDataset,
+    options?: { syncPrevMonth?: boolean }
+  ) => Promise<{
+    syncedToSupabase: boolean;
+    savedRows: number;
+    error?: string;
+    prevPeriodResult?: {
+      period: PeriodSelection;
+      savedRows: number;
+      status: 'CREATED' | 'UPDATED_AUTO' | 'MERGED_EXISTING';
+      syncedToSupabase: boolean;
+      error?: string;
+    };
+  }>;
   onUpdateObservationAnnotation?: (
     regionCode: KabKotaCode,
     frequency: RespondentFrequency,
@@ -147,11 +160,8 @@ const EditablePriceInput: React.FC<{
       if (value !== null) onCommit(null);
       return;
     }
-    const normalized =
-      cleaned.includes('.') && !cleaned.includes(',') && /^\d{1,3}(\.\d{3})+$/.test(cleaned)
-        ? Number(cleaned.replace(/\./g, ''))
-        : Number(cleaned.replace(/,/g, '.'));
-    if (!Number.isFinite(normalized) || normalized <= 0) {
+    const normalized = parseFlexibleNumber(cleaned);
+    if (normalized === null || !Number.isFinite(normalized) || normalized <= 0) {
       setDraft(value ? String(value) : '');
       return;
     }
@@ -281,6 +291,7 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isSyncingToLK, setIsSyncingToLK] = useState<boolean>(false);
   const [autoFillEmptyRh100, setAutoFillEmptyRh100] = useState<boolean>(true);
+  const [autoSyncPrevMonth, setAutoSyncPrevMonth] = useState<boolean>(true);
   const [isQualityExportOpen, setIsQualityExportOpen] = useState<boolean>(false);
 
   useEffect(() => {
@@ -309,22 +320,41 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
         : parsed;
       const commoditySummaries = summarizeRespondentRH(observations, frequency);
 
-      const syncRes = await onSetDataset(frequency, {
-        regionCode: targetRegion,
-        period,
+      const syncRes = await onSetDataset(
         frequency,
-        fileName,
-        loadedAt: new Date().toISOString(),
-        observations,
-        commoditySummaries,
-      });
+        {
+          regionCode: targetRegion,
+          period,
+          frequency,
+          fileName,
+          loadedAt: new Date().toISOString(),
+          observations,
+          commoditySummaries,
+        },
+        { syncPrevMonth: autoSyncPrevMonth }
+      );
+
+      const prevRes = syncRes.prevPeriodResult;
+      const prevSummary = prevRes
+        ? ` Data harga bulan lalu otomatis ${
+            prevRes.status === 'CREATED'
+              ? 'dimasukkan'
+              : prevRes.status === 'UPDATED_AUTO'
+              ? 'diperbarui'
+              : 'dilengkapi'
+          } ke database ${formatPeriodLabel(prevRes.period)} (${prevRes.savedRows} observasi).`
+        : '';
 
       if (syncRes.syncedToSupabase) {
         setApplySuccessMsg(
-          `Data harga responden ${frequency} (${syncRes.savedRows} observasi) berhasil disimpan ke Supabase (inflasi_harga_responden).`
+          `Data harga responden ${frequency} (${syncRes.savedRows} observasi) berhasil disimpan ke Supabase (${formatPeriodLabel(period)}).${prevSummary}`
         );
       } else if (syncRes.error) {
         setErrorMsg(`Tersimpan lokal, gagal sinkron ke Supabase: ${syncRes.error}`);
+      } else {
+        setApplySuccessMsg(
+          `Data harga responden ${frequency} (${syncRes.savedRows} observasi) tersimpan lokal (${formatPeriodLabel(period)}).${prevSummary}`
+        );
       }
 
       setCommodityFilter('ALL');
@@ -617,8 +647,8 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
             </h2>
             <p className="mt-0.5 text-xs font-medium text-slate-500">
               {isProvinsi
-                ? `Evaluasi Relatif Harga (RH) per responden & agregasi hierarki berbobot BPS untuk ${targetRegion} (${formatPeriodLabel(period)}). Wilayah mengikuti filter tunggal di bilah atas.`
-                : `Tampilan harga tingkat responden & RH hasil unggahan Admin Provinsi untuk ${targetRegion} ${targetMeta.name} (${formatPeriodLabel(period)}).`}
+                ? `Evaluasi Relatif Harga (RH) per responden menggunakan Geometric Mean (Geomean) & agregasi hierarki berbobot BPS untuk ${targetRegion} (${formatPeriodLabel(period)}). Setiap unggahan tersimpan khusus pada periode aktif (tidak ganda lintas bulan).`
+                : `Tampilan harga tingkat responden (Geomean) & RH hasil unggahan Admin Provinsi untuk ${targetRegion} ${targetMeta.name} (${formatPeriodLabel(period)}).`}
             </p>
           </div>
 
@@ -748,6 +778,25 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
             );
           })}
         </div>
+
+        {isProvinsi && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50/60 px-3 py-2 text-xs">
+            <label className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoSyncPrevMonth}
+                onChange={(e) => setAutoSyncPrevMonth(e.target.checked)}
+                className="rounded border-slate-300"
+              />
+              <span>
+                Otomatis simpan harga bulan sebelumnya (N-1) dari file ini ke database periode sebelumnya
+              </span>
+            </label>
+            <span className="text-[11px] text-slate-500">
+              Data upload bulan sebelumnya yang sudah ada tetap aman (tidak tertimpa)
+            </span>
+          </div>
+        )}
 
         {errorMsg && (
           <div className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
@@ -1370,18 +1419,32 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                         </th>
                         <th
                           onClick={() => toggleSort('AVG_PREV')}
+                          title="Rata-rata geometrik (Geomean) harga N-1"
                           className="py-2 px-1.5 text-right border-r border-slate-200 cursor-pointer hover:bg-slate-200/70 align-middle"
                         >
                           <span className="inline-flex items-center justify-end gap-0.5">
-                            Rata² N-1 {renderSortIcon('AVG_PREV')}
+                            <span>
+                              Rata² N-1
+                              <span className="block text-[9px] font-semibold text-slate-500">
+                                (Geomean)
+                              </span>
+                            </span>
+                            {renderSortIcon('AVG_PREV')}
                           </span>
                         </th>
                         <th
                           onClick={() => toggleSort('AVG_CURR')}
+                          title="Rata-rata geometrik (Geomean) harga N"
                           className="py-2 px-1.5 text-right border-r border-slate-200 cursor-pointer hover:bg-slate-200/70 align-middle"
                         >
                           <span className="inline-flex items-center justify-end gap-0.5">
-                            Rata² N {renderSortIcon('AVG_CURR')}
+                            <span>
+                              Rata² N
+                              <span className="block text-[9px] font-semibold text-slate-500">
+                                (Geomean)
+                              </span>
+                            </span>
+                            {renderSortIcon('AVG_CURR')}
                           </span>
                         </th>
                         <th
@@ -1664,10 +1727,24 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                                 )}
                               </td>
 
-                              <td className="py-2 px-1.5 text-right font-mono text-[11.5px] tabular-nums font-semibold text-slate-800 border-r border-slate-100 truncate">
+                              <td
+                                title={
+                                  obs.prevAvgPrice
+                                    ? `Geomean N-1: ${formatNumber(obs.prevAvgPrice, 2)}`
+                                    : undefined
+                                }
+                                className="py-2 px-1.5 text-right font-mono text-[11.5px] tabular-nums font-semibold text-slate-800 border-r border-slate-100 truncate"
+                              >
                                 {obs.prevAvgPrice ? formatNumber(obs.prevAvgPrice, 0) : '—'}
                               </td>
-                              <td className="py-2 px-1.5 text-right font-mono text-[11.5px] tabular-nums font-bold text-slate-950 border-r border-slate-100 truncate">
+                              <td
+                                title={
+                                  obs.currAvgPrice
+                                    ? `Geomean N: ${formatNumber(obs.currAvgPrice, 2)}`
+                                    : undefined
+                                }
+                                className="py-2 px-1.5 text-right font-mono text-[11.5px] tabular-nums font-bold text-slate-950 border-r border-slate-100 truncate"
+                              >
                                 {obs.currAvgPrice ? formatNumber(obs.currAvgPrice, 0) : '—'}
                               </td>
                               <td
