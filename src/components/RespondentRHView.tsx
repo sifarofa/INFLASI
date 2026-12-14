@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  CalendarRange,
   CheckCircle2,
   Download,
   Eye,
@@ -35,6 +36,8 @@ import {
   exportRespondentTemplateWorkbook,
 } from '../utils/excelExporter';
 import { formatIndex, formatNumber, formatSignedPct } from '../utils/formatters';
+import { formatShortMonthYear } from '../utils/qualityAverageCalculator';
+import { QualityPriceAverageModal } from './QualityPriceAverageModal';
 
 interface RespondentRHViewProps {
   period: PeriodSelection;
@@ -69,6 +72,14 @@ interface RespondentRHViewProps {
     rhUpdates: Record<string, number>,
     sourceLabel: string
   ) => Promise<{ syncedToSupabase: boolean; savedRows: number; error?: string }>;
+  availableRespondentPeriods?: PeriodSelection[];
+  onSelectPeriod?: (nextPeriod: PeriodSelection) => void;
+  onLoadDatasetsForRange?: (params: {
+    regionCodes: KabKotaCode[];
+    startPeriod: PeriodSelection;
+    endPeriod: PeriodSelection;
+    frequencies: RespondentFrequency[];
+  }) => Promise<RespondentRHDataset[]>;
 }
 
 const ObservationNoteInput: React.FC<{
@@ -244,6 +255,9 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
   onUpdateObservationPrice,
   onResetObservationPrice,
   onApplyCalculatedRhToLK,
+  availableRespondentPeriods = [],
+  onSelectPeriod,
+  onLoadDatasetsForRange,
 }) => {
   const isProvinsi = userRole === 'PROVINSI';
   const targetRegion: KabKotaCode = isProvinsi
@@ -267,6 +281,7 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isSyncingToLK, setIsSyncingToLK] = useState<boolean>(false);
   const [autoFillEmptyRh100, setAutoFillEmptyRh100] = useState<boolean>(true);
+  const [isQualityExportOpen, setIsQualityExportOpen] = useState<boolean>(false);
 
   useEffect(() => {
     setCommodityFilter('ALL');
@@ -607,46 +622,91 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
             </p>
           </div>
 
-          {isProvinsi && (
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onLoadDatasetsForRange && (
               <button
                 type="button"
-                onClick={() => exportRespondentTemplateWorkbook(frequency)}
-                className="h-9 inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-slate-50"
+                onClick={() => setIsQualityExportOpen(true)}
+                className="h-9 inline-flex items-center gap-1.5 rounded-md bg-emerald-700 px-3 text-xs font-bold text-white hover:bg-emerald-800 transition-colors"
               >
-                <Download className="h-3.5 w-3.5 text-slate-700" />
-                <span>Download Template</span>
+                <CalendarRange className="h-3.5 w-3.5" />
+                <span>Export Rata² Harga per Kualitas (.xlsx)</span>
               </button>
+            )}
 
-              {targetRegion === '6107' && (
+            {isProvinsi && (
+              <>
                 <button
                   type="button"
-                  onClick={() => void handleLoadSample()}
-                  disabled={isLoading}
-                  className="h-9 inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+                  onClick={() => exportRespondentTemplateWorkbook(frequency)}
+                  className="h-9 inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-slate-50"
                 >
-                  <FileSpreadsheet className="h-3.5 w-3.5 text-sky-700" />
-                  <span>Muat Contoh {frequency}</span>
+                  <Download className="h-3.5 w-3.5 text-slate-700" />
+                  <span>Download Template</span>
                 </button>
-              )}
 
-              <label className="h-9 inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3.5 text-xs font-bold text-white hover:bg-slate-800 cursor-pointer">
-                <Upload className="h-3.5 w-3.5" />
-                <span>Upload Responden ({targetRegion})</span>
-                <input
-                  type="file"
-                  accept=".csv,.xlsx,.xls"
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) void handleParseFile(file, file.name);
-                    e.target.value = '';
-                  }}
-                />
-              </label>
-            </div>
-          )}
+                {targetRegion === '6107' && (
+                  <button
+                    type="button"
+                    onClick={() => void handleLoadSample()}
+                    disabled={isLoading}
+                    className="h-9 inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5 text-sky-700" />
+                    <span>Muat Contoh {frequency}</span>
+                  </button>
+                )}
+
+                <label className="h-9 inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3.5 text-xs font-bold text-white hover:bg-slate-800 cursor-pointer">
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>Upload Responden ({targetRegion})</span>
+                  <input
+                    type="file"
+                    accept=".csv,.xlsx,.xls"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void handleParseFile(file, file.name);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </>
+            )}
+          </div>
         </div>
+
+        {/* Available Multi-Year RH Responden Periods in DB */}
+        {availableRespondentPeriods.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50/80 px-3 py-2 text-[11px]">
+            <span className="font-bold text-slate-700 mr-1">
+              Data RH Tersedia di DB ({availableRespondentPeriods.length} bln):
+            </span>
+            {availableRespondentPeriods.slice(0, 18).map((p) => {
+              const isCurrent = p.year === period.year && p.month === period.month;
+              return (
+                <button
+                  key={`rh-period-${p.year}-${p.month}`}
+                  type="button"
+                  onClick={() => onSelectPeriod?.(p)}
+                  disabled={!onSelectPeriod}
+                  className={`rounded px-2 py-0.5 font-bold transition-colors ${
+                    isCurrent
+                      ? 'bg-slate-900 text-white'
+                      : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {formatShortMonthYear(p)}
+                </button>
+              );
+            })}
+            {availableRespondentPeriods.length > 18 && (
+              <span className="font-semibold text-slate-500">
+                +{availableRespondentPeriods.length - 18} bulan lainnya
+              </span>
+            )}
+          </div>
+        )}
 
         {/* 3 Frequency Tabs */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -1731,6 +1791,18 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
             )}
           </section>
         </>
+      )}
+
+      {onLoadDatasetsForRange && (
+        <QualityPriceAverageModal
+          isOpen={isQualityExportOpen}
+          onClose={() => setIsQualityExportOpen(false)}
+          activePeriod={period}
+          targetRegion={targetRegion}
+          isProvinsi={isProvinsi}
+          availableRespondentPeriods={availableRespondentPeriods}
+          onLoadDatasetsForRange={onLoadDatasetsForRange}
+        />
       )}
     </div>
   );

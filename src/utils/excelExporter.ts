@@ -1,7 +1,11 @@
 import * as XLSX from 'xlsx';
 import type {
   AngkaSementaraRow,
+  CommodityQualityAverageRow,
   PeriodSelection,
+  PriceAggregationMethod,
+  QualityPriceSummaryRow,
+  RangeAggregationBasis,
   RegionCode,
   RegionLKResult,
   RespondentFrequency,
@@ -16,6 +20,11 @@ import {
   JEJER_COLUMN_ORDER,
   REGIONS,
 } from '../data/regions';
+import {
+  formatShortMonthYear,
+  toPeriodKey,
+  type QualityRespondentDetailRow,
+} from './qualityAverageCalculator';
 
 function buildLKSheetAoA(result: RegionLKResult, period: PeriodSelection): unknown[][] {
   const prevLabel = getPrevMonthLabel(period);
@@ -574,5 +583,307 @@ export function exportAngkaSementaraRankingWorkbook(params: {
   const safeSlug = params.commodityLabel.replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 32);
   XLSX.writeFile(wb, `Ranking_INF_MOM_${safeSlug}.xlsx`);
 }
+
+function makePriceCell(val: number | null, formula?: string): unknown {
+  if (val === null || !Number.isFinite(val)) {
+    return '';
+  }
+  const rounded = Number(val.toFixed(2));
+  if (formula) {
+    return { t: 'n', v: rounded, f: formula, z: '#,##0.00' };
+  }
+  return { t: 'n', v: rounded, z: '#,##0.00' };
+}
+
+export function exportQualityAverageWorkbook(params: {
+  regionLabel: string;
+  marketTypeLabel?: string;
+  startPeriod: PeriodSelection;
+  endPeriod: PeriodSelection;
+  periods: PeriodSelection[];
+  method: PriceAggregationMethod;
+  basis: RangeAggregationBasis;
+  qualityRows: QualityPriceSummaryRow[];
+  commodityRows: CommodityQualityAverageRow[];
+  detailRows: QualityRespondentDetailRow[];
+}): void {
+  const {
+    regionLabel,
+    marketTypeLabel,
+    startPeriod,
+    endPeriod,
+    periods,
+    method,
+    basis,
+    qualityRows,
+    commodityRows,
+    detailRows,
+  } = params;
+
+  const wb = XLSX.utils.book_new();
+  const methodLabel = method === 'GEOMETRIC' ? 'Rata-Rata Geometrik (BPS)' : 'Rata-Rata Aritmatika';
+  const basisLabel =
+    basis === 'MONTHLY_AVERAGE'
+      ? 'Rata-Rata antar Bulan (Bobot Bulan Sama)'
+      : 'Rata-Rata Seluruh Observasi Responden';
+  const marketLabel = marketTypeLabel && marketTypeLabel !== 'ALL' ? marketTypeLabel : 'Semua Jenis Pasar';
+  const periodRangeLabel = `${formatShortMonthYear(startPeriod)} s.d. ${formatShortMonthYear(endPeriod)}`;
+  const monthHeaders = periods.map((p) => formatShortMonthYear(p));
+  const excelAggFn = method === 'GEOMETRIC' ? 'GEOMEAN' : 'AVERAGE';
+
+  const firstMonthColIdx = 8; // 0-based index: cols 0..7 are fixed descriptors
+  const lastMonthColIdx = firstMonthColIdx + Math.max(0, periods.length - 1);
+  const firstMonthCol = XLSX.utils.encode_col(firstMonthColIdx);
+  const lastMonthCol = XLSX.utils.encode_col(lastMonthColIdx);
+
+  // Sheet 1: Rata2_per_Kualitas
+  const qualAoA: unknown[][] = [
+    [`REKAPITULASI RATA-RATA HARGA BERDASARKAN KUALITAS KOMODITAS — ${regionLabel.toUpperCase()}`],
+    [
+      `Rentang Periode: ${periodRangeLabel} | Jenis Pasar: ${marketLabel} | Metode: ${methodLabel} | Basis: ${basisLabel} | Kualitas Terpilih: ${qualityRows.length} | Komoditas: ${commodityRows.length}`,
+    ],
+    [],
+    [
+      'No',
+      'Kode Wilayah',
+      'Wilayah',
+      'Frekuensi',
+      'Kode Komoditas',
+      'Komoditas',
+      'Kode Kualitas',
+      'Kualitas',
+      ...monthHeaders,
+      'Jml Bulan Aktif',
+      'Jml Observasi',
+      'Rata-Rata Harga',
+      'Min Bulanan',
+      'Maks Bulanan',
+      'Perubahan Awal-Akhir (%)',
+    ],
+    ...qualityRows.map((row, idx) => {
+      const excelRow = 5 + idx; // 1-indexed Excel row number
+      const monthCells = periods.map((p) => {
+        const cell = row.monthlyMap[toPeriodKey(p)];
+        return makePriceCell(cell?.avgPrice ?? null);
+      });
+      const rangeFormula =
+        basis === 'MONTHLY_AVERAGE' && periods.length > 0
+          ? `IFERROR(${excelAggFn}(${firstMonthCol}${excelRow}:${lastMonthCol}${excelRow}),"")`
+          : undefined;
+      const minFormula =
+        periods.length > 0
+          ? `IFERROR(MIN(${firstMonthCol}${excelRow}:${lastMonthCol}${excelRow}),"")`
+          : undefined;
+      const maxFormula =
+        periods.length > 0
+          ? `IFERROR(MAX(${firstMonthCol}${excelRow}:${lastMonthCol}${excelRow}),"")`
+          : undefined;
+
+      return [
+        idx + 1,
+        row.regionCode,
+        row.regionName,
+        row.frequency,
+        row.kodeKomoditas,
+        row.komoditas,
+        row.kodeKualitas,
+        row.kualitas,
+        ...monthCells,
+        row.activeMonthCount,
+        row.totalObsCount,
+        makePriceCell(row.rangeAvgPrice, rangeFormula),
+        makePriceCell(row.minPrice, minFormula),
+        makePriceCell(row.maxPrice, maxFormula),
+        row.pctChange !== null ? { t: 'n', v: Number(row.pctChange.toFixed(2)), z: '0.00' } : '',
+      ];
+    }),
+  ];
+
+  const wsQual = XLSX.utils.aoa_to_sheet(qualAoA);
+  wsQual['!cols'] = [
+    { wch: 5 },
+    { wch: 12 },
+    { wch: 14 },
+    { wch: 13 },
+    { wch: 14 },
+    { wch: 30 },
+    { wch: 14 },
+    { wch: 34 },
+    ...periods.map(() => ({ wch: 14 })),
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 18 },
+    { wch: 15 },
+    { wch: 15 },
+    { wch: 20 },
+  ];
+  XLSX.utils.book_append_sheet(wb, wsQual, 'Rata2_per_Kualitas');
+
+  // Sheet 2: Rata2_per_Komoditas (dihitung hanya dari kualitas yang dipilih)
+  const commAoA: unknown[][] = [
+    [`REKAPITULASI RATA-RATA HARGA PER KOMODITAS (KUALITAS TERPILIH) — ${regionLabel.toUpperCase()}`],
+    [
+      `Rentang Periode: ${periodRangeLabel} | Jenis Pasar: ${marketLabel} | Metode: ${methodLabel} | Basis: ${basisLabel} | Komoditas: ${commodityRows.length}`,
+    ],
+    [],
+    [
+      'No',
+      'Kode Wilayah',
+      'Wilayah',
+      'Frekuensi',
+      'Kode Komoditas',
+      'Komoditas',
+      'Jml Kualitas Terpilih',
+      'Daftar Kualitas Terpilih',
+      ...monthHeaders,
+      'Jml Bulan Aktif',
+      'Jml Observasi',
+      'Rata-Rata Harga',
+      'Min Bulanan',
+      'Maks Bulanan',
+      'Perubahan Awal-Akhir (%)',
+    ],
+    ...commodityRows.map((row, idx) => {
+      const excelRow = 5 + idx;
+      const monthCells = periods.map((p) => {
+        const cell = row.monthlyMap[toPeriodKey(p)];
+        return makePriceCell(cell?.avgPrice ?? null);
+      });
+      const rangeFormula =
+        basis === 'MONTHLY_AVERAGE' && periods.length > 0
+          ? `IFERROR(${excelAggFn}(${firstMonthCol}${excelRow}:${lastMonthCol}${excelRow}),"")`
+          : undefined;
+      const minFormula =
+        periods.length > 0
+          ? `IFERROR(MIN(${firstMonthCol}${excelRow}:${lastMonthCol}${excelRow}),"")`
+          : undefined;
+      const maxFormula =
+        periods.length > 0
+          ? `IFERROR(MAX(${firstMonthCol}${excelRow}:${lastMonthCol}${excelRow}),"")`
+          : undefined;
+
+      return [
+        idx + 1,
+        row.regionCode,
+        row.regionName,
+        row.frequency,
+        row.kodeKomoditas,
+        row.komoditas,
+        row.selectedQualityCount,
+        row.selectedQualityNames.join('; '),
+        ...monthCells,
+        row.activeMonthCount,
+        row.totalObsCount,
+        makePriceCell(row.rangeAvgPrice, rangeFormula),
+        makePriceCell(row.minPrice, minFormula),
+        makePriceCell(row.maxPrice, maxFormula),
+        row.pctChange !== null ? { t: 'n', v: Number(row.pctChange.toFixed(2)), z: '0.00' } : '',
+      ];
+    }),
+  ];
+
+  const wsComm = XLSX.utils.aoa_to_sheet(commAoA);
+  wsComm['!cols'] = [
+    { wch: 5 },
+    { wch: 12 },
+    { wch: 14 },
+    { wch: 13 },
+    { wch: 14 },
+    { wch: 30 },
+    { wch: 18 },
+    { wch: 44 },
+    ...periods.map(() => ({ wch: 14 })),
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 18 },
+    { wch: 15 },
+    { wch: 15 },
+    { wch: 20 },
+  ];
+  XLSX.utils.book_append_sheet(wb, wsComm, 'Rata2_per_Komoditas');
+
+  // Sheet 3: Rincian_Responden (Audit trail observasi untuk kualitas terpilih)
+  const detailAoA: unknown[][] = [
+    [`RINCIAN OBSERVASI RESPONDEN (KUALITAS TERPILIH) — ${regionLabel.toUpperCase()}`],
+    [`Rentang Periode: ${periodRangeLabel} | Jenis Pasar: ${marketLabel} | Total Observasi: ${detailRows.length}`],
+    [],
+    [
+      'Periode',
+      'Kode Wilayah',
+      'Wilayah',
+      'Frekuensi',
+      'Kode Komoditas',
+      'Komoditas',
+      'Kode Kualitas',
+      'Kualitas',
+      'Jenis Pasar',
+      'Pasar',
+      'Nama Responden',
+      'Harga Rata2',
+      'Curr 1',
+      'Curr 2',
+      'Curr 3',
+      'Curr 4',
+      'Curr 5',
+      'Status Perbaikan',
+      'Catatan',
+    ],
+    ...detailRows.map((d) => [
+      d.periodLabel,
+      d.regionCode,
+      d.regionName,
+      d.frequency,
+      d.kodeKomoditas,
+      d.komoditas,
+      d.kodeKualitas,
+      d.kualitas,
+      d.jenisPasar,
+      d.pasar,
+      d.namaResponden,
+      makePriceCell(d.price),
+      makePriceCell(d.weeklyPrices[0] ?? null),
+      makePriceCell(d.weeklyPrices[1] ?? null),
+      makePriceCell(d.weeklyPrices[2] ?? null),
+      makePriceCell(d.weeklyPrices[3] ?? null),
+      makePriceCell(d.weeklyPrices[4] ?? null),
+      d.hargaDiperbaiki ? 'Harga Diedit' : d.perluPerbaikan ? 'Perlu Perbaikan' : 'Normal',
+      d.catatan,
+    ]),
+  ];
+
+  const wsDetail = XLSX.utils.aoa_to_sheet(detailAoA);
+  wsDetail['!cols'] = [
+    { wch: 12 },
+    { wch: 12 },
+    { wch: 14 },
+    { wch: 13 },
+    { wch: 14 },
+    { wch: 28 },
+    { wch: 14 },
+    { wch: 32 },
+    { wch: 16 },
+    { wch: 22 },
+    { wch: 24 },
+    { wch: 15 },
+    { wch: 12 },
+    { wch: 12 },
+    { wch: 12 },
+    { wch: 12 },
+    { wch: 12 },
+    { wch: 16 },
+    { wch: 30 },
+  ];
+  XLSX.utils.book_append_sheet(wb, wsDetail, 'Rincian_Responden');
+
+  const regSlug = regionLabel.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 20);
+  const marketSlug =
+    marketTypeLabel && marketTypeLabel !== 'ALL'
+      ? `_${marketTypeLabel.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 16)}`
+      : '';
+  const startSlug = `${startPeriod.year}-${String(startPeriod.month).padStart(2, '0')}`;
+  const endSlug = `${endPeriod.year}-${String(endPeriod.month).padStart(2, '0')}`;
+  XLSX.writeFile(wb, `Rata2_Harga_Kualitas_${regSlug}${marketSlug}_${startSlug}_sd_${endSlug}.xlsx`);
+}
+
 
 

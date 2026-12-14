@@ -1,4 +1,5 @@
 import type {
+  KabKotaCode,
   PeriodSelection,
   RespondentFrequency,
   RespondentPriceObservation,
@@ -9,6 +10,7 @@ import { recalculateRespondentObservation, summarizeRespondentRH } from './excel
 const DB_NAME = 'kalbar_ihk_respondent_db';
 const STORE_NAME = 'datasets';
 const RECORD_KEY = 'all_respondent_datasets_v1';
+const ARCHIVE_RECORD_KEY = 'respondent_archive_by_period_v1';
 const ANNOTATIONS_STORAGE_KEY = 'kalbar_ihk_respondent_annotations_v1';
 
 export interface RespondentObservationAnnotation {
@@ -235,6 +237,7 @@ export async function clearRespondentDatasets(): Promise<void> {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
       store.delete(RECORD_KEY);
+      store.delete(ARCHIVE_RECORD_KEY);
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
     } catch {
@@ -242,3 +245,124 @@ export async function clearRespondentDatasets(): Promise<void> {
     }
   });
 }
+
+function buildArchiveKey(
+  period: PeriodSelection,
+  regionCode: string,
+  frequency: RespondentFrequency
+): string {
+  return `${period.year}-${period.month}_${regionCode}_${frequency}`;
+}
+
+function toMonthSerial(p: PeriodSelection): number {
+  return p.year * 12 + (p.month - 1);
+}
+
+async function readArchiveMap(db: IDBDatabase): Promise<Record<string, RespondentRHDataset>> {
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.get(ARCHIVE_RECORD_KEY);
+      req.onsuccess = () => {
+        const res = req.result as Record<string, RespondentRHDataset> | undefined;
+        resolve(res && typeof res === 'object' ? res : {});
+      };
+      req.onerror = () => resolve({});
+    } catch {
+      resolve({});
+    }
+  });
+}
+
+async function writeArchiveMap(
+  db: IDBDatabase,
+  map: Record<string, RespondentRHDataset>
+): Promise<void> {
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      store.put(map, ARCHIVE_RECORD_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+export async function saveRespondentArchiveBatch(
+  datasets: RespondentRHDataset[]
+): Promise<void> {
+  if (datasets.length === 0) return;
+  const db = await openDb();
+  if (!db) return;
+  try {
+    const existing = await readArchiveMap(db);
+    let updated = false;
+    for (const ds of datasets) {
+      if (!ds || !ds.period || ds.observations.length === 0) continue;
+      const key = buildArchiveKey(ds.period, ds.regionCode, ds.frequency);
+      existing[key] = ds;
+      updated = true;
+    }
+    if (updated) {
+      await writeArchiveMap(db, existing);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export async function saveRespondentArchiveEntry(dataset: RespondentRHDataset): Promise<void> {
+  await saveRespondentArchiveBatch([dataset]);
+}
+
+export async function loadRespondentArchiveEntriesForRange(params: {
+  regionCodes: KabKotaCode[];
+  startPeriod: PeriodSelection;
+  endPeriod: PeriodSelection;
+  frequencies: RespondentFrequency[];
+}): Promise<RespondentRHDataset[]> {
+  const db = await openDb();
+  if (!db) return [];
+  const archive = await readArchiveMap(db);
+  const minS = toMonthSerial(params.startPeriod);
+  const maxS = toMonthSerial(params.endPeriod);
+  const regSet = new Set<string>(params.regionCodes);
+  const freqSet = new Set<RespondentFrequency>(params.frequencies);
+
+  const matched: RespondentRHDataset[] = [];
+  for (const ds of Object.values(archive)) {
+    if (!ds || !ds.period || !Array.isArray(ds.observations)) continue;
+    if (!regSet.has(ds.regionCode)) continue;
+    if (!freqSet.has(ds.frequency)) continue;
+    const s = toMonthSerial(ds.period);
+    if (s < minS || s > maxS) continue;
+    matched.push(applyAnnotationsToDataset(ds));
+  }
+  return matched;
+}
+
+export async function listRespondentArchivePeriods(
+  regionCodes?: KabKotaCode[]
+): Promise<PeriodSelection[]> {
+  const db = await openDb();
+  if (!db) return [];
+  const archive = await readArchiveMap(db);
+  const regSet = regionCodes ? new Set<string>(regionCodes) : null;
+  const uniq = new Map<string, PeriodSelection>();
+
+  for (const ds of Object.values(archive)) {
+    if (!ds || !ds.period || ds.observations.length === 0) continue;
+    if (regSet && !regSet.has(ds.regionCode)) continue;
+    const p = ds.period;
+    uniq.set(`${p.year}-${p.month}`, { year: p.year, month: p.month });
+  }
+
+  return Array.from(uniq.values()).sort((a, b) =>
+    b.year !== a.year ? b.year - a.year : b.month - a.month
+  );
+}
+

@@ -667,6 +667,29 @@ export async function saveRespondentDatasetToSupabase(
   return rows.length;
 }
 
+async function fetchSnapshotChunksBatch(expectedKeys: string[]): Promise<Map<string, string>> {
+  const result = new Map<string, string>();
+  if (!supabase || expectedKeys.length === 0) return result;
+
+  const CHUNK_QUERY_BATCH = 20;
+  for (let i = 0; i < expectedKeys.length; i += CHUNK_QUERY_BATCH) {
+    const batch = expectedKeys.slice(i, i + CHUNK_QUERY_BATCH);
+    const { data, error } = await supabase
+      .from('inflasi_upload_logs')
+      .select('jenis_upload,nama_file')
+      .in('jenis_upload', batch);
+    if (error) {
+      throw new Error(error.message || 'Gagal memuat potongan snapshot responden dari Supabase.');
+    }
+    for (const row of (data ?? []) as Array<{ jenis_upload?: string; nama_file?: string }>) {
+      if (row.jenis_upload && !result.has(row.jenis_upload)) {
+        result.set(row.jenis_upload, String(row.nama_file ?? ''));
+      }
+    }
+  }
+  return result;
+}
+
 export async function fetchRespondentDatasetsFromSupabase(
   period: PeriodSelection,
   customNodes: Record<string, HierarchyNodeMeta> = {}
@@ -686,7 +709,21 @@ export async function fetchRespondentDatasetsFromSupabase(
       .order('created_at', { ascending: false })
       .limit(60);
 
+    interface ParsedMetaCandidate {
+      scopedKey: string;
+      regionCode: KabKotaCode;
+      frequency: RespondentFrequency;
+      batchId: string;
+      totalChunks: number;
+      meta: RespondentSnapshotMeta;
+      createdAt: string | null;
+      chunkKeys: string[];
+    }
+
     const seenKeys = new Set<string>();
+    const candidates: ParsedMetaCandidate[] = [];
+    const allChunkKeys: string[] = [];
+
     for (const metaRow of (metaRows ?? []) as RawSupabaseUploadLogRow[]) {
       const parts = String(metaRow.jenis_upload ?? '').split('|');
       const regionCode = parts[3] ?? '';
@@ -713,47 +750,64 @@ export async function fetchRespondentDatasetsFromSupabase(
         continue;
       }
 
-      const chunkStrings: string[] = [];
-      let missing = false;
+      const chunkKeys: string[] = [];
       for (let i = 0; i < totalChunks; i++) {
-        const expectedJenis = `${RESP_SNAPSHOT_CHUNK_PREFIX}${batchId}|${i}|${totalChunks}`;
-        const { data: chunkData, error: chunkErr } = await supabase
-          .from('inflasi_upload_logs')
-          .select('nama_file')
-          .eq('jenis_upload', expectedJenis)
-          .limit(1);
-        if (chunkErr || !chunkData || chunkData.length === 0) {
-          missing = true;
-          break;
-        }
-        chunkStrings.push(String(chunkData[0].nama_file ?? ''));
+        const k = `${RESP_SNAPSHOT_CHUNK_PREFIX}${batchId}|${i}|${totalChunks}`;
+        chunkKeys.push(k);
+        allChunkKeys.push(k);
       }
-      if (missing) continue;
 
-      try {
-        const jsonText = await decompressTextFromSupabase(
-          chunkStrings.join(''),
-          meta.encoding ?? 'plain-v1'
-        );
-        const parsed = JSON.parse(jsonText) as {
-          v: number;
-          observations: RespondentPriceObservation[];
-        };
-        if (Array.isArray(parsed.observations)) {
-          const freq = freqUpper as RespondentFrequency;
-          datasets[scopedKey] = {
-            regionCode,
-            period,
-            frequency: freq,
-            fileName: meta.fileName ?? 'Supabase Snapshot',
-            loadedAt: meta.loadedAt ?? metaRow.created_at ?? null,
-            observations: parsed.observations,
-            commoditySummaries: summarizeRespondentRH(parsed.observations, freq),
-          };
-          seenKeys.add(scopedKey);
+      seenKeys.add(scopedKey);
+      candidates.push({
+        scopedKey,
+        regionCode,
+        frequency: freqUpper as RespondentFrequency,
+        batchId,
+        totalChunks,
+        meta,
+        createdAt: metaRow.created_at ?? null,
+        chunkKeys,
+      });
+    }
+
+    if (candidates.length > 0) {
+      const chunkMap = await fetchSnapshotChunksBatch(allChunkKeys);
+      for (const c of candidates) {
+        const chunkStrings: string[] = [];
+        let missing = false;
+        for (const k of c.chunkKeys) {
+          const val = chunkMap.get(k);
+          if (val === undefined) {
+            missing = true;
+            break;
+          }
+          chunkStrings.push(val);
         }
-      } catch {
-        // Lewati jika snapshot korup, fallback ke inflasi_harga_responden di bawah
+        if (missing) continue;
+
+        try {
+          const jsonText = await decompressTextFromSupabase(
+            chunkStrings.join(''),
+            c.meta.encoding ?? 'plain-v1'
+          );
+          const parsed = JSON.parse(jsonText) as {
+            v: number;
+            observations: RespondentPriceObservation[];
+          };
+          if (Array.isArray(parsed.observations)) {
+            datasets[c.scopedKey] = {
+              regionCode: c.regionCode,
+              period,
+              frequency: c.frequency,
+              fileName: c.meta.fileName ?? 'Supabase Snapshot',
+              loadedAt: c.meta.loadedAt ?? c.createdAt ?? null,
+              observations: parsed.observations,
+              commoditySummaries: summarizeRespondentRH(parsed.observations, c.frequency),
+            };
+          }
+        } catch {
+          // Lewati jika snapshot korup, fallback ke inflasi_harga_responden di bawah
+        }
       }
     }
   } catch {
@@ -862,6 +916,374 @@ export async function fetchRespondentDatasetsFromSupabase(
   }
 
   return datasets;
+}
+
+export async function fetchAvailableRespondentPeriodsFromSupabase(
+  regionCodes?: KabKotaCode[]
+): Promise<PeriodSelection[]> {
+  if (!supabase) return [];
+
+  const periodMap = new Map<string, PeriodSelection>();
+  const regSet = regionCodes && regionCodes.length > 0 ? new Set<string>(regionCodes) : null;
+
+  // 1. Cek snapshot META RH Responden
+  try {
+    const { data: metaRows } = await supabase
+      .from('inflasi_upload_logs')
+      .select('tahun,bulan,jenis_upload')
+      .like('jenis_upload', `${RESP_SNAPSHOT_META_PREFIX}%`)
+      .order('tahun', { ascending: false })
+      .order('bulan', { ascending: false })
+      .limit(1000);
+
+    for (const r of (metaRows ?? []) as Array<{ tahun?: number; bulan?: number; jenis_upload?: string }>) {
+      const parts = String(r.jenis_upload ?? '').split('|');
+      const regionCode = parts[3] ?? '';
+      if (regSet && !regSet.has(regionCode)) continue;
+      const y = Number(r.tahun);
+      const m = Number(r.bulan);
+      if (Number.isFinite(y) && Number.isFinite(m) && m >= 1 && m <= 12) {
+        periodMap.set(`${y}-${m}`, { year: y, month: m });
+      }
+    }
+  } catch {
+    // Continue to table probe
+  }
+
+  // 2. Cek periode di tabel inflasi_harga_responden secara cursor-based (hemat bandwidth)
+  let cursor: PeriodSelection | null = null;
+  const targetRegions = regionCodes && regionCodes.length > 0 ? regionCodes : KAB_KOTA_CODES;
+
+  for (let i = 0; i < 48; i++) {
+    let query = supabase
+      .from('inflasi_harga_responden')
+      .select('tahun,bulan')
+      .in('kode_wilayah', targetRegions)
+      .order('tahun', { ascending: false })
+      .order('bulan', { ascending: false })
+      .limit(1);
+
+    if (cursor) {
+      query = query.or(
+        `tahun.lt.${cursor.year},and(tahun.eq.${cursor.year},bulan.lt.${cursor.month})`
+      );
+    }
+
+    const { data, error } = await query;
+    if (error || !data || data.length === 0) break;
+
+    const y = Number(data[0].tahun);
+    const m = Number(data[0].bulan);
+    if (!Number.isFinite(y) || !Number.isFinite(m)) break;
+
+    const found: PeriodSelection = { year: y, month: m };
+    periodMap.set(`${y}-${m}`, found);
+    cursor = found;
+  }
+
+  return Array.from(periodMap.values()).sort((a, b) =>
+    b.year !== a.year ? b.year - a.year : b.month - a.month
+  );
+}
+
+function periodSerial(p: PeriodSelection): number {
+  return p.year * 12 + (p.month - 1);
+}
+
+export async function fetchRespondentDatasetsForRangeFromSupabase(params: {
+  regionCodes: KabKotaCode[];
+  startPeriod: PeriodSelection;
+  endPeriod: PeriodSelection;
+  frequencies: RespondentFrequency[];
+  customNodes?: Record<string, HierarchyNodeMeta>;
+}): Promise<RespondentRHDataset[]> {
+  if (!supabase || params.regionCodes.length === 0 || params.frequencies.length === 0) {
+    return [];
+  }
+
+  const minSerial = Math.min(periodSerial(params.startPeriod), periodSerial(params.endPeriod));
+  const maxSerial = Math.max(periodSerial(params.startPeriod), periodSerial(params.endPeriod));
+  const startYear = Math.floor(minSerial / 12);
+  const endYear = Math.floor(maxSerial / 12);
+  const regSet = new Set<string>(params.regionCodes);
+  const freqSet = new Set<RespondentFrequency>(params.frequencies);
+  const customNodes = params.customNodes ?? {};
+
+  const datasetsByKey = new Map<string, RespondentRHDataset>();
+
+  // 1. Ambil seluruh snapshot lossless dalam rentang tahun & bulan
+  try {
+    const { data: metaRows, error: metaErr } = await supabase
+      .from('inflasi_upload_logs')
+      .select('id,tahun,bulan,jenis_upload,nama_file,created_at')
+      .gte('tahun', startYear)
+      .lte('tahun', endYear)
+      .like('jenis_upload', `${RESP_SNAPSHOT_META_PREFIX}%`)
+      .order('created_at', { ascending: false })
+      .limit(1000);
+
+    if (!metaErr && metaRows && metaRows.length > 0) {
+      interface RangeMetaCandidate {
+        scopeKey: string;
+        period: PeriodSelection;
+        regionCode: KabKotaCode;
+        frequency: RespondentFrequency;
+        meta: RespondentSnapshotMeta;
+        createdAt: string | null;
+        chunkKeys: string[];
+      }
+
+      const candidates: RangeMetaCandidate[] = [];
+      const seen = new Set<string>();
+      const allChunkKeys: string[] = [];
+
+      for (const metaRow of metaRows as RawSupabaseUploadLogRow[]) {
+        const parts = String(metaRow.jenis_upload ?? '').split('|');
+        const y = Number(parts[1]);
+        const m = Number(parts[2]);
+        const regionCode = parts[3] ?? '';
+        const freqUpper = parts[4] ?? '';
+        const batchId = parts[5] ?? '';
+        const totalChunks = Number(parts[6] ?? 0);
+
+        if (
+          !Number.isFinite(y) ||
+          !Number.isFinite(m) ||
+          !isKabKotaCode(regionCode) ||
+          !regSet.has(regionCode) ||
+          (freqUpper !== 'MINGGUAN' && freqUpper !== 'DWIMINGGUAN' && freqUpper !== 'BULANAN') ||
+          !freqSet.has(freqUpper as RespondentFrequency) ||
+          !batchId ||
+          !Number.isFinite(totalChunks) ||
+          totalChunks <= 0
+        ) {
+          continue;
+        }
+
+        const p: PeriodSelection = { year: y, month: m };
+        const s = periodSerial(p);
+        if (s < minSerial || s > maxSerial) continue;
+
+        const scopeKey = `${y}-${m}_${regionCode}_${freqUpper}`;
+        if (seen.has(scopeKey)) continue;
+
+        let meta: RespondentSnapshotMeta;
+        try {
+          meta = JSON.parse(String(metaRow.nama_file ?? '{}')) as RespondentSnapshotMeta;
+        } catch {
+          continue;
+        }
+
+        const chunkKeys: string[] = [];
+        for (let i = 0; i < totalChunks; i++) {
+          const k = `${RESP_SNAPSHOT_CHUNK_PREFIX}${batchId}|${i}|${totalChunks}`;
+          chunkKeys.push(k);
+          allChunkKeys.push(k);
+        }
+
+        seen.add(scopeKey);
+        candidates.push({
+          scopeKey,
+          period: p,
+          regionCode,
+          frequency: freqUpper as RespondentFrequency,
+          meta,
+          createdAt: metaRow.created_at ?? null,
+          chunkKeys,
+        });
+      }
+
+      if (candidates.length > 0) {
+        const chunkMap = await fetchSnapshotChunksBatch(allChunkKeys);
+        for (const c of candidates) {
+          const chunkStrings: string[] = [];
+          let missing = false;
+          for (const k of c.chunkKeys) {
+            const val = chunkMap.get(k);
+            if (val === undefined) {
+              missing = true;
+              break;
+            }
+            chunkStrings.push(val);
+          }
+          if (missing) continue;
+
+          try {
+            const jsonText = await decompressTextFromSupabase(
+              chunkStrings.join(''),
+              c.meta.encoding ?? 'plain-v1'
+            );
+            const parsed = JSON.parse(jsonText) as {
+              v: number;
+              observations: RespondentPriceObservation[];
+            };
+            if (Array.isArray(parsed.observations)) {
+              datasetsByKey.set(c.scopeKey, {
+                regionCode: c.regionCode,
+                period: c.period,
+                frequency: c.frequency,
+                fileName: c.meta.fileName ?? 'Supabase Snapshot',
+                loadedAt: c.meta.loadedAt ?? c.createdAt ?? null,
+                observations: parsed.observations,
+                commoditySummaries: summarizeRespondentRH(parsed.observations, c.frequency),
+              });
+            }
+          } catch {
+            // Abaikan snapshot korup, fallback ke inflasi_harga_responden
+          }
+        }
+      }
+    }
+  } catch {
+    // Fallback tetap berjalan melalui inflasi_harga_responden
+  }
+
+  // 2. Cek apakah masih ada kombinasi (tahun, bulan, wilayah, frekuensi) di rentang yang belum tercakup snapshot
+  const uncoveredPeriods: PeriodSelection[] = [];
+  for (let s = minSerial; s <= maxSerial; s++) {
+    const p: PeriodSelection = { year: Math.floor(s / 12), month: (s % 12) + 1 };
+    let needsFallback = false;
+    for (const r of params.regionCodes) {
+      for (const f of params.frequencies) {
+        if (!datasetsByKey.has(`${p.year}-${p.month}_${r}_${f}`)) {
+          needsFallback = true;
+          break;
+        }
+      }
+      if (needsFallback) break;
+    }
+    if (needsFallback) uncoveredPeriods.push(p);
+  }
+
+  if (uncoveredPeriods.length > 0) {
+    const dbFreqs = params.frequencies.map((f) => f.toLowerCase());
+    const uncoveredByYear = new Map<number, number[]>();
+    for (const p of uncoveredPeriods) {
+      const list = uncoveredByYear.get(p.year) ?? [];
+      list.push(p.month);
+      uncoveredByYear.set(p.year, list);
+    }
+
+    const groupedFallback = new Map<
+      string,
+      {
+        period: PeriodSelection;
+        regionCode: KabKotaCode;
+        frequency: RespondentFrequency;
+        loadedAt: string | null;
+        observations: RespondentPriceObservation[];
+      }
+    >();
+
+    for (const [yr, months] of uncoveredByYear.entries()) {
+      let offset = 0;
+      while (true) {
+        const { data, error } = await supabase
+          .from('inflasi_harga_responden')
+          .select(
+            'id,tahun,bulan,kode_wilayah,kode_komoditas,kode_responden,nama_responden,kualitas,frekuensi,harga_lalu,harga_berjalan,rh_responden,updated_at'
+          )
+          .eq('tahun', yr)
+          .in('bulan', months)
+          .in('kode_wilayah', params.regionCodes)
+          .in('frekuensi', dbFreqs)
+          .order('bulan', { ascending: true })
+          .order('kode_wilayah', { ascending: true })
+          .order('kode_komoditas', { ascending: true })
+          .range(offset, offset + PAGE_SIZE - 1);
+
+        if (error) {
+          throw new Error(error.message || 'Gagal memuat rentang harga responden dari Supabase.');
+        }
+
+        const chunk = (data ?? []) as RawSupabaseRespondentRow[];
+        for (const row of chunk) {
+          const regionCode = String(row.kode_wilayah ?? '').trim();
+          if (!isKabKotaCode(regionCode) || !regSet.has(regionCode)) continue;
+          const freqUpper = String(row.frekuensi ?? '').toUpperCase();
+          if (
+            freqUpper !== 'MINGGUAN' &&
+            freqUpper !== 'DWIMINGGUAN' &&
+            freqUpper !== 'BULANAN'
+          ) {
+            continue;
+          }
+          const freq = freqUpper as RespondentFrequency;
+          if (!freqSet.has(freq)) continue;
+
+          const y = Number(row.tahun);
+          const m = Number(row.bulan);
+          const scopeKey = `${y}-${m}_${regionCode}_${freq}`;
+          if (datasetsByKey.has(scopeKey)) continue;
+
+          if (!groupedFallback.has(scopeKey)) {
+            groupedFallback.set(scopeKey, {
+              period: { year: y, month: m },
+              regionCode,
+              frequency: freq,
+              loadedAt: row.updated_at ?? null,
+              observations: [],
+            });
+          }
+
+          const kode = normalizeKode7(row.kode_komoditas);
+          const namaKomoditas =
+            customNodes[kode]?.nama ?? DEFAULT_NODE_NAMES.get(kode) ?? kode;
+          const prevAvg =
+            row.harga_lalu !== null && Number(row.harga_lalu) > 0 ? Number(row.harga_lalu) : null;
+          const currAvg =
+            row.harga_berjalan !== null && Number(row.harga_berjalan) > 0
+              ? Number(row.harga_berjalan)
+              : null;
+          const rhVal = row.rh_responden !== null ? Number(row.rh_responden) : null;
+          const kodeKualitas = String(row.kode_responden ?? '').split('#')[0] ?? '';
+
+          groupedFallback.get(scopeKey)!.observations.push({
+            id: `${y}-${m}-${regionCode}-${freq}-${row.id ?? row.kode_responden}`,
+            kodeKomoditas: kode,
+            komoditas: namaKomoditas,
+            kodeKualitas,
+            bobotKualitas: 0,
+            kualitas: String(row.kualitas ?? ''),
+            bobotJenisPasar: 0,
+            jenisPasar: 'Umum',
+            bobotPasar: 0,
+            pasar: '-',
+            namaResponden: String(row.nama_responden ?? ''),
+            frequency: freq,
+            prevPrices: padPricesForFrequency(prevAvg, freq),
+            currPrices: padPricesForFrequency(currAvg, freq),
+            prevAvgPrice: prevAvg,
+            currAvgPrice: currAvg,
+            priceRelative: rhVal,
+          });
+        }
+
+        if (chunk.length < PAGE_SIZE) break;
+        offset += PAGE_SIZE;
+      }
+    }
+
+    for (const [scopeKey, bucket] of groupedFallback.entries()) {
+      datasetsByKey.set(scopeKey, {
+        regionCode: bucket.regionCode,
+        period: bucket.period,
+        frequency: bucket.frequency,
+        fileName: 'Supabase (inflasi_harga_responden)',
+        loadedAt: bucket.loadedAt,
+        observations: bucket.observations,
+        commoditySummaries: summarizeRespondentRH(bucket.observations, bucket.frequency),
+      });
+    }
+  }
+
+  return Array.from(datasetsByKey.values()).sort((a, b) => {
+    const sa = periodSerial(a.period);
+    const sb = periodSerial(b.period);
+    if (sa !== sb) return sa - sb;
+    if (a.regionCode !== b.regionCode) return a.regionCode.localeCompare(b.regionCode);
+    return a.frequency.localeCompare(b.frequency);
+  });
 }
 
 export function buildRegionUpsertRows(

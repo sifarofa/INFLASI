@@ -1,0 +1,959 @@
+import React, { useMemo, useState } from 'react';
+import { Download, Plus, Search, X } from 'lucide-react';
+import type { GlobalRilisFilter, RilisInflasiRecord } from '../../types/rilisInflasi';
+import { BULAN_OPTIONS } from '../../data/regions';
+import {
+  getAnnualCommodityDrivers,
+  getAvailablePeriods,
+  getCommodityCatalog,
+  getCommodityFrequencyAnalysis,
+  getCustomCommodityTimeSeries,
+  getKalbarMultiYearSeries,
+  getKalbarRegionsInDatabase,
+} from '../../utils/rilisInflasiAnalytics';
+import {
+  formatFullBulanTahun,
+  KALBAR_PROVINCE_CODE,
+} from '../../utils/rilisInflasiParser';
+import { formatAndil, formatIndex, formatNumber, formatSignedPct } from '../../utils/formatters';
+import { exportTableToXlsx } from '../../utils/rilisExcelAndChartExport';
+import { PaparanChartsSection } from './PaparanChartsSection';
+
+interface PaparanKalbarTabViewProps {
+  records: RilisInflasiRecord[];
+  filter: GlobalRilisFilter;
+}
+
+export const PaparanKalbarTabView: React.FC<PaparanKalbarTabViewProps> = ({
+  records,
+  filter,
+}) => {
+  const kalbarRegions = useMemo(() => getKalbarRegionsInDatabase(records), [records]);
+  const availablePeriods = useMemo(() => getAvailablePeriods(records), [records]);
+  const catalog = useMemo(() => getCommodityCatalog(records), [records]);
+
+  const defaultKalbarRegion = useMemo(() => {
+    const prov = kalbarRegions.find((r) => r.kodeKota === KALBAR_PROVINCE_CODE);
+    return prov?.kodeKota ?? kalbarRegions[0]?.kodeKota ?? KALBAR_PROVINCE_CODE;
+  }, [kalbarRegions]);
+
+  const [selectedKalbarRegion, setSelectedKalbarRegion] = useState<string>(defaultKalbarRegion);
+  const activeRegion = kalbarRegions.some((r) => r.kodeKota === selectedKalbarRegion)
+    ? selectedKalbarRegion
+    : defaultKalbarRegion;
+
+  const activeRegionName =
+    kalbarRegions.find((r) => r.kodeKota === activeRegion)?.namaKota ?? 'PROV KALIMANTAN BARAT';
+
+  // 3.1 Series indicator tab
+  const [seriesMetric, setSeriesMetric] = useState<'MOM' | 'YOY' | 'YTD'>(
+    filter.indicator === 'MOM' ? 'MOM' : 'YOY'
+  );
+
+  // 3.2 Annual drivers direction
+  const [annualDir, setAnnualDir] = useState<'INF' | 'DEF' | 'NET'>('INF');
+
+  // 3.3 & 3.4 Frequency range & threshold
+  const [freqRangeMode, setFreqRangeMode] = useState<'ALL' | 'LAST_12' | 'ACTIVE_YEAR'>('ALL');
+  const [freqTopN, setFreqTopN] = useState<number>(10);
+
+  // 3.5 Custom multi-commodity generator
+  const defaultCustomCodes = useMemo(() => {
+    const preferred = ['0111001', '0112003', '0117105', '0633001', '1121001'];
+    const found = preferred.filter((c) => catalog.some((cat) => cat.kodeKomoditas === c));
+    return found.length > 0 ? found : catalog.slice(0, 3).map((c) => c.kodeKomoditas);
+  }, [catalog]);
+
+  const [selectedCustomCodes, setSelectedCustomCodes] = useState<string[]>(defaultCustomCodes);
+  const [customSearch, setCustomSearch] = useState('');
+  const [customViewMode, setCustomViewMode] = useState<'SERIES' | 'CROSS_KALBAR'>('SERIES');
+
+  const multiYear = useMemo(
+    () => getKalbarMultiYearSeries(records, activeRegion),
+    [records, activeRegion]
+  );
+
+  const annualDrivers = useMemo(
+    () =>
+      getAnnualCommodityDrivers(
+        records,
+        filter.tahun,
+        activeRegion,
+        filter.indicator,
+        annualDir
+      ),
+    [records, filter.tahun, activeRegion, filter.indicator, annualDir]
+  );
+
+  const { startSerial, endSerial, rangeLabel } = useMemo(() => {
+    const activeSerial = filter.tahun * 12 + (filter.bulan - 1);
+    if (freqRangeMode === 'ACTIVE_YEAR') {
+      return {
+        startSerial: filter.tahun * 12,
+        endSerial: filter.tahun * 12 + 11,
+        rangeLabel: `Tahun ${filter.tahun}`,
+      };
+    }
+    if (freqRangeMode === 'LAST_12') {
+      return {
+        startSerial: activeSerial - 11,
+        endSerial: activeSerial,
+        rangeLabel: `12 Bulan s.d. ${formatFullBulanTahun(filter.tahun, filter.bulan)}`,
+      };
+    }
+    const oldest = availablePeriods[availablePeriods.length - 1];
+    const newest = availablePeriods[0];
+    return {
+      startSerial: oldest ? oldest.tahun * 12 + (oldest.bulan - 1) : 2024 * 12,
+      endSerial: newest ? newest.tahun * 12 + (newest.bulan - 1) : activeSerial,
+      rangeLabel: 'Seluruh Rentang Database',
+    };
+  }, [freqRangeMode, filter.tahun, filter.bulan, availablePeriods]);
+
+  const frequencyData = useMemo(
+    () =>
+      getCommodityFrequencyAnalysis(
+        records,
+        activeRegion,
+        filter.indicator,
+        startSerial,
+        endSerial,
+        freqTopN
+      ),
+    [records, activeRegion, filter.indicator, startSerial, endSerial, freqTopN]
+  );
+
+  const customSeriesRows = useMemo(
+    () => getCustomCommodityTimeSeries(records, activeRegion, selectedCustomCodes),
+    [records, activeRegion, selectedCustomCodes]
+  );
+
+  const customCrossKalbarRows = useMemo(() => {
+    if (selectedCustomCodes.length === 0) return [];
+    const codeSet = new Set(selectedCustomCodes);
+    const kalbarSet = new Set(kalbarRegions.map((r) => r.kodeKota));
+    const lookup = new Map<string, RilisInflasiRecord>();
+
+    for (const r of records) {
+      if (
+        r.tahun === filter.tahun &&
+        r.bulan === filter.bulan &&
+        r.flag === 3 &&
+        kalbarSet.has(r.kodeKota) &&
+        codeSet.has(r.kodeKomoditas)
+      ) {
+        lookup.set(`${r.kodeKomoditas}|${r.kodeKota}`, r);
+      }
+    }
+
+    return selectedCustomCodes.map((kode) => {
+      const meta = catalog.find((c) => c.kodeKomoditas === kode);
+      return {
+        kodeKomoditas: kode,
+        namaKomoditas: meta?.namaKomoditas ?? kode,
+        byRegion: Object.fromEntries(
+          kalbarRegions.map((reg) => [reg.kodeKota, lookup.get(`${kode}|${reg.kodeKota}`) ?? null])
+        ) as Record<string, RilisInflasiRecord | null>,
+      };
+    });
+  }, [records, filter.tahun, filter.bulan, selectedCustomCodes, kalbarRegions, catalog]);
+
+  const matchingCustomPicker = useMemo(() => {
+    const q = customSearch.trim().toLowerCase();
+    const selSet = new Set(selectedCustomCodes);
+    return catalog
+      .filter(
+        (c) =>
+          !selSet.has(c.kodeKomoditas) &&
+          (!q ||
+            c.namaKomoditas.toLowerCase().includes(q) ||
+            c.kodeKomoditas.toLowerCase().includes(q))
+      )
+      .slice(0, 12);
+  }, [catalog, customSearch, selectedCustomCodes]);
+
+  const indicatorLabel = filter.indicator === 'MOM' ? 'MtM' : 'YoY';
+  const periodLabel = formatFullBulanTahun(filter.tahun, filter.bulan);
+
+  if (kalbarRegions.length === 0) {
+    return (
+      <div className="rounded-lg border border-amber-200 bg-amber-50 p-6 text-center text-xs text-amber-900">
+        Belum ada data wilayah Provinsi Kalimantan Barat (6100 / 61 / 6106–6172) di database.
+        Silakan unggah file LK Gabungan atau Rilis BPS di panel <strong>Kelola Database Inflasi</strong> di atas.
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Kalbar Focus Region Selector */}
+      <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-bold text-slate-900">
+            Paparan Angka Inflasi Kalimantan Barat & Kab/Kota IHK
+          </h3>
+          <p className="text-xs text-slate-500">
+            Menyusun deret waktu multi-tahun, akumulasi tahunan, frekuensi komoditas pendorong, tabel custom, dan grafik siap paparan.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <label htmlFor="paparan-region" className="text-xs font-semibold text-slate-600">
+            Wilayah Kalbar:
+          </label>
+          <select
+            id="paparan-region"
+            value={activeRegion}
+            onChange={(e) => setSelectedKalbarRegion(e.target.value)}
+            className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-900 focus:border-slate-900 focus:outline-none"
+          >
+            {kalbarRegions.map((r) => (
+              <option key={r.kodeKota} value={r.kodeKota}>
+                {r.kodeKota} — {r.namaKota}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* 3.1 Tabel Series MtM & YoY Multi-Tahun */}
+      <section className="rounded-lg border border-slate-200 bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
+          <div>
+            <h4 className="text-sm font-bold text-slate-900">
+              1. Tabel Series Inflasi Multi-Tahun (Januari–Desember) — {activeRegionName}
+            </h4>
+            <p className="text-xs text-slate-500">
+              Perbandingan antarbulan lintas tahun ({multiYear.years.join(', ') || '—'}) untuk indikator MtM, YoY, dan YtD.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-md bg-slate-100 p-0.5">
+              {(['MOM', 'YOY', 'YTD'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setSeriesMetric(m)}
+                  className={`rounded px-2.5 py-1 text-xs font-semibold ${
+                    seriesMetric === m
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {m === 'MOM' ? 'MtM (%)' : m === 'YOY' ? 'YoY (%)' : 'YtD (%)'}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                exportTableToXlsx({
+                  fileName: `Series_MultiTahun_${activeRegion}_${seriesMetric}.xlsx`,
+                  sheetName: `Series_${seriesMetric}`,
+                  title: `SERIES INFLASI ${seriesMetric} MULTI-TAHUN — ${activeRegionName}`,
+                  headers: ['Bulan', ...multiYear.years.map((y) => `${seriesMetric} ${y} (%)`)],
+                  rows: multiYear.rows.map((r) => {
+                    const mLabel =
+                      BULAN_OPTIONS.find((b) => b.value === r.bulan)?.label ?? String(r.bulan);
+                    return [
+                      mLabel,
+                      ...multiYear.years.map((y) => {
+                        const cell = r.byYear[y];
+                        if (!cell) return null;
+                        const v =
+                          seriesMetric === 'MOM'
+                            ? cell.infMom
+                            : seriesMetric === 'YOY'
+                            ? cell.infYoy
+                            : cell.infYtd;
+                        return Number(v.toFixed(2));
+                      }),
+                    ];
+                  }),
+                })
+              }
+              className="inline-flex items-center gap-1.5 rounded-md bg-sky-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-800 whitespace-nowrap"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Export Excel (.xlsx)</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="min-w-full text-xs border-collapse">
+            <thead className="bg-slate-50 text-slate-700 border-b border-slate-200">
+              <tr>
+                <th className="px-4 py-2 text-left font-semibold border-r border-slate-200">Bulan</th>
+                {multiYear.years.map((y) => (
+                  <th key={`yr-${y}`} className="px-4 py-2 text-right font-bold font-mono">
+                    {y} ({seriesMetric === 'MOM' ? 'MtM' : seriesMetric === 'YOY' ? 'YoY' : 'YtD'})
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {multiYear.rows.map((r) => {
+                const mLabel =
+                  BULAN_OPTIONS.find((b) => b.value === r.bulan)?.label ?? String(r.bulan);
+                return (
+                  <tr key={`m-${r.bulan}`} className="hover:bg-slate-50">
+                    <td className="px-4 py-2 font-semibold text-slate-900 border-r border-slate-100">
+                      {mLabel}
+                    </td>
+                    {multiYear.years.map((y) => {
+                      const cell = r.byYear[y];
+                      const val = cell
+                        ? seriesMetric === 'MOM'
+                          ? cell.infMom
+                          : seriesMetric === 'YOY'
+                          ? cell.infYoy
+                          : cell.infYtd
+                        : null;
+                      return (
+                        <td
+                          key={`m-${r.bulan}-y-${y}`}
+                          className={`px-4 py-2 text-right font-mono tabular-nums ${
+                            val === null
+                              ? 'text-slate-400'
+                              : val > 0
+                              ? 'font-bold text-rose-700'
+                              : val < 0
+                              ? 'font-bold text-emerald-700'
+                              : 'text-slate-700'
+                          }`}
+                        >
+                          {val !== null ? formatSignedPct(val, 2) : '—'}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* 3.2 Tabel Komoditas Pendorong dalam Setahun */}
+      <section className="rounded-lg border border-slate-200 bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
+          <div>
+            <h4 className="text-sm font-bold text-slate-900">
+              2. Tabel Komoditas Pendorong dalam Setahun (Tahun {filter.tahun} · Andil {indicatorLabel}) — {activeRegionName}
+            </h4>
+            <p className="text-xs text-slate-500">
+              Rincian andil bulanan Januari–Desember serta total akumulasi andil dalam 1 tahun kalender.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-md bg-slate-100 p-0.5">
+              {(
+                [
+                  { id: 'INF', label: 'Pendorong Inflasi (+)' },
+                  { id: 'DEF', label: 'Pendorong Deflasi (-)' },
+                  { id: 'NET', label: 'Akumulasi Terbesar' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setAnnualDir(opt.id)}
+                  className={`rounded px-2.5 py-1 text-xs font-semibold whitespace-nowrap ${
+                    annualDir === opt.id
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                exportTableToXlsx({
+                  fileName: `Pendorong_Setahun_${activeRegion}_${filter.tahun}_${indicatorLabel}.xlsx`,
+                  sheetName: 'Pendorong_Setahun',
+                  title: `KOMODITAS PENDORONG SETAHUN (${filter.tahun}) — ${activeRegionName} (${indicatorLabel})`,
+                  headers: [
+                    'No',
+                    'Kode',
+                    'Komoditas',
+                    ...BULAN_OPTIONS.map((b) => b.label.slice(0, 3)),
+                    'Akumulasi',
+                    'Rata-rata',
+                  ],
+                  rows: annualDrivers.slice(0, 40).map((r, idx) => [
+                    idx + 1,
+                    r.kodeKomoditas,
+                    r.namaKomoditas,
+                    ...BULAN_OPTIONS.map((b) => {
+                      const v = r.monthlyAndil[b.value];
+                      return v !== null && v !== undefined ? Number(v.toFixed(4)) : null;
+                    }),
+                    Number(r.akumulasi.toFixed(4)),
+                    Number(r.rataRata.toFixed(4)),
+                  ]),
+                })
+              }
+              className="inline-flex items-center gap-1.5 rounded-md bg-sky-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-800 whitespace-nowrap"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Export Excel (.xlsx)</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto max-h-[460px]">
+          <table className="min-w-full text-xs border-collapse">
+            <thead className="bg-slate-50 text-slate-700 sticky top-0 z-20 border-b border-slate-200">
+              <tr>
+                <th className="sticky left-0 z-30 bg-slate-50 px-3 py-2 text-left font-semibold border-r border-slate-200 min-w-[200px]">
+                  Komoditas
+                </th>
+                {BULAN_OPTIONS.map((b) => (
+                  <th key={`ann-m-${b.value}`} className="px-2 py-2 text-right font-semibold whitespace-nowrap">
+                    {b.label.slice(0, 3)}
+                  </th>
+                ))}
+                <th className="px-3 py-2 text-right font-bold bg-slate-100 border-l border-slate-200 whitespace-nowrap">
+                  Akumulasi
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {annualDrivers.length === 0 ? (
+                <tr>
+                  <td colSpan={14} className="px-4 py-8 text-center text-slate-500">
+                    Tidak ada data komoditas untuk tahun {filter.tahun} pada wilayah ini.
+                  </td>
+                </tr>
+              ) : (
+                annualDrivers.slice(0, 20).map((r, idx) => (
+                  <tr key={`ann-${r.kodeKomoditas}`} className="hover:bg-slate-50">
+                    <td className="sticky left-0 z-10 bg-white px-3 py-2 font-semibold text-slate-900 border-r border-slate-200 whitespace-nowrap">
+                      <span className="font-mono text-slate-400 mr-1.5">{idx + 1}.</span>
+                      {r.namaKomoditas}
+                    </td>
+                    {BULAN_OPTIONS.map((b) => {
+                      const v = r.monthlyAndil[b.value];
+                      return (
+                        <td
+                          key={`ann-${r.kodeKomoditas}-${b.value}`}
+                          className={`px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap ${
+                            v === null || v === undefined
+                              ? 'text-slate-300'
+                              : v > 0
+                              ? 'text-rose-700'
+                              : v < 0
+                              ? 'text-emerald-700'
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          {v !== null && v !== undefined ? formatAndil(v, 4) : '—'}
+                        </td>
+                      );
+                    })}
+                    <td
+                      className={`px-3 py-2 text-right font-mono tabular-nums font-bold bg-slate-50 border-l border-slate-200 whitespace-nowrap ${
+                        r.akumulasi > 0 ? 'text-rose-800' : 'text-emerald-800'
+                      }`}
+                    >
+                      {formatAndil(r.akumulasi, 4)}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Shared Frequency Range & Top-N Controls */}
+      <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="text-xs font-semibold text-slate-700">
+          Parameter Analisis Konsistensi & Frekuensi Kemunculan ({rangeLabel} · {frequencyData.totalAvailableMonths} bulan tersedia):
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={freqRangeMode}
+            onChange={(e) => setFreqRangeMode(e.target.value as 'ALL' | 'LAST_12' | 'ACTIVE_YEAR')}
+            className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800"
+          >
+            <option value="ALL">Seluruh Rentang Database</option>
+            <option value="LAST_12">12 Bulan Terakhir</option>
+            <option value="ACTIVE_YEAR">Tahun {filter.tahun} Saja</option>
+          </select>
+          <select
+            value={freqTopN}
+            onChange={(e) => setFreqTopN(Number(e.target.value))}
+            className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800"
+          >
+            <option value={5}>Masuk Top 5 per Bulan</option>
+            <option value={10}>Masuk Top 10 per Bulan</option>
+            <option value={15}>Masuk Top 15 per Bulan</option>
+          </select>
+        </div>
+      </div>
+
+      {/* 3.3 Tabel Komoditas yang Sering Muncul sebagai Pendorong */}
+      <section className="rounded-lg border border-slate-200 bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
+          <div>
+            <h4 className="text-sm font-bold text-slate-900">
+              3. Tabel Komoditas yang Sering Muncul sebagai Pendorong ({indicatorLabel}) — {activeRegionName}
+            </h4>
+            <p className="text-xs text-slate-500">
+              Menampilkan komoditas konsisten beserta daftar bulan kemunculannya sebagai Top {freqTopN} pendorong inflasi/deflasi.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              exportTableToXlsx({
+                fileName: `Komoditas_Sering_Muncul_${activeRegion}_${indicatorLabel}.xlsx`,
+                sheetName: 'Sering_Muncul',
+                title: `KOMODITAS SERING MUNCUL SEBAGAI PENDORONG (${indicatorLabel}) — ${activeRegionName}`,
+                subtitle: `Rentang: ${rangeLabel} · Top ${freqTopN} per bulan`,
+                headers: [
+                  'No',
+                  'Komoditas',
+                  'Arah Dominan',
+                  'Bulan Kemunculan Inflasi',
+                  'Bulan Kemunculan Deflasi',
+                  'Rata-rata Andil',
+                  'Akumulasi Andil',
+                ],
+                rows: frequencyData.rows.slice(0, 30).map((r, idx) => [
+                  idx + 1,
+                  r.namaKomoditas,
+                  r.dominantDirection,
+                  r.infMonths.join(', '),
+                  r.defMonths.join(', '),
+                  Number(r.avgAndil.toFixed(4)),
+                  Number(r.akumulasiAndil.toFixed(4)),
+                ]),
+              })
+            }
+            className="inline-flex items-center gap-1.5 rounded-md bg-sky-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-800 whitespace-nowrap"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Export Excel (.xlsx)</span>
+          </button>
+        </div>
+
+        <div className="overflow-x-auto max-h-[420px]">
+          <table className="min-w-full text-xs border-collapse">
+            <thead className="bg-slate-50 text-slate-700 sticky top-0 z-10 border-b border-slate-200">
+              <tr>
+                <th className="px-3 py-2 text-center font-semibold w-10">#</th>
+                <th className="px-3 py-2 text-left font-semibold">Komoditas</th>
+                <th className="px-3 py-2 text-left font-semibold">Bulan Muncul (Inflasi +)</th>
+                <th className="px-3 py-2 text-left font-semibold">Bulan Muncul (Deflasi -)</th>
+                <th className="px-3 py-2 text-right font-semibold whitespace-nowrap">Rata-rata Andil</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {frequencyData.rows.slice(0, 20).map((r, idx) => (
+                <tr key={`sering-${r.kodeKomoditas}`} className="hover:bg-slate-50">
+                  <td className="px-3 py-2 text-center font-mono text-slate-500">{idx + 1}</td>
+                  <td className="px-3 py-2 font-semibold text-slate-900 whitespace-nowrap">
+                    {r.namaKomoditas}
+                  </td>
+                  <td className="px-3 py-2 text-rose-800 max-w-xs">
+                    {r.infMonths.length > 0 ? r.infMonths.join(', ') : '—'}
+                  </td>
+                  <td className="px-3 py-2 text-emerald-800 max-w-xs">
+                    {r.defMonths.length > 0 ? r.defMonths.join(', ') : '—'}
+                  </td>
+                  <td
+                    className={`px-3 py-2 text-right font-mono tabular-nums font-bold whitespace-nowrap ${
+                      r.avgAndil > 0 ? 'text-rose-700' : 'text-emerald-700'
+                    }`}
+                  >
+                    {formatAndil(r.avgAndil, 4)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* 3.4 Tabel Frekuensi Kemunculan Komoditas */}
+      <section className="rounded-lg border border-slate-200 bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
+          <div>
+            <h4 className="text-sm font-bold text-slate-900">
+              4. Tabel Frekuensi Kemunculan Komoditas (Berapa Kali Muncul sebagai Pendorong)
+            </h4>
+            <p className="text-xs text-slate-500">
+              Total {frequencyData.rows.length} komoditas pernah masuk Top {freqTopN} dalam {frequencyData.totalAvailableMonths} bulan ({rangeLabel}).
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              exportTableToXlsx({
+                fileName: `Frekuensi_Kemunculan_${activeRegion}_${indicatorLabel}.xlsx`,
+                sheetName: 'Frekuensi_Komoditas',
+                title: `FREKUENSI KEMUNCULAN KOMODITAS PENDORONG (${indicatorLabel}) — ${activeRegionName}`,
+                subtitle: `Rentang: ${rangeLabel} (${frequencyData.totalAvailableMonths} bulan)`,
+                headers: [
+                  'Peringkat',
+                  'Kode',
+                  'Komoditas',
+                  'Kelompok',
+                  'Frek. Inflasi (kali)',
+                  'Frek. Deflasi (kali)',
+                  'Total Kemunculan',
+                  'Persentase Bulan (%)',
+                  'Rata-rata Andil',
+                  'Andil Tertinggi (+)',
+                  'Andil Terdalam (-)',
+                  'Akumulasi Andil',
+                ],
+                rows: frequencyData.rows.map((r, idx) => [
+                  idx + 1,
+                  r.kodeKomoditas,
+                  r.namaKomoditas,
+                  r.kelompokNama,
+                  r.infCount,
+                  r.defCount,
+                  r.totalCount,
+                  Number(r.pctMonths.toFixed(2)),
+                  Number(r.avgAndil.toFixed(4)),
+                  Number(r.maxPositiveAndil.toFixed(4)),
+                  Number(r.deepestNegativeAndil.toFixed(4)),
+                  Number(r.akumulasiAndil.toFixed(4)),
+                ]),
+              })
+            }
+            className="inline-flex items-center gap-1.5 rounded-md bg-sky-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-800 whitespace-nowrap"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Export Excel (.xlsx)</span>
+          </button>
+        </div>
+
+        <div className="overflow-x-auto max-h-[460px]">
+          <table className="min-w-full text-xs border-collapse">
+            <thead className="bg-slate-50 text-slate-700 sticky top-0 z-10 border-b border-slate-200">
+              <tr>
+                <th className="px-2.5 py-2 text-center font-semibold w-10">#</th>
+                <th className="px-2.5 py-2 text-left font-semibold">Komoditas</th>
+                <th className="px-2.5 py-2 text-right font-semibold whitespace-nowrap text-rose-800">Frek. Inf</th>
+                <th className="px-2.5 py-2 text-right font-semibold whitespace-nowrap text-emerald-800">Frek. Def</th>
+                <th className="px-2.5 py-2 text-right font-semibold whitespace-nowrap">Total</th>
+                <th className="px-2.5 py-2 text-right font-semibold whitespace-nowrap">% Bulan</th>
+                <th className="px-2.5 py-2 text-right font-semibold whitespace-nowrap">Rata² Andil</th>
+                <th className="px-2.5 py-2 text-right font-semibold whitespace-nowrap">Andil Tertinggi</th>
+                <th className="px-2.5 py-2 text-right font-semibold whitespace-nowrap">Akumulasi</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {frequencyData.rows.slice(0, 35).map((r, idx) => (
+                <tr key={`freq-${r.kodeKomoditas}`} className="hover:bg-slate-50">
+                  <td className="px-2.5 py-2 text-center font-mono text-slate-500">{idx + 1}</td>
+                  <td className="px-2.5 py-2 font-semibold text-slate-900 whitespace-nowrap">
+                    {r.namaKomoditas}
+                  </td>
+                  <td className="px-2.5 py-2 text-right font-mono tabular-nums font-bold text-rose-700">
+                    {r.infCount}x
+                  </td>
+                  <td className="px-2.5 py-2 text-right font-mono tabular-nums font-bold text-emerald-700">
+                    {r.defCount}x
+                  </td>
+                  <td className="px-2.5 py-2 text-right font-mono tabular-nums font-bold text-slate-900">
+                    {r.totalCount}x
+                  </td>
+                  <td className="px-2.5 py-2 text-right font-mono tabular-nums text-slate-700">
+                    {formatNumber(r.pctMonths, 2)}%
+                  </td>
+                  <td className="px-2.5 py-2 text-right font-mono tabular-nums text-slate-800">
+                    {formatAndil(r.avgAndil, 4)}
+                  </td>
+                  <td className="px-2.5 py-2 text-right font-mono tabular-nums text-rose-700">
+                    {r.maxPositiveAndil > 0 ? formatAndil(r.maxPositiveAndil, 4) : formatAndil(r.deepestNegativeAndil, 4)}
+                  </td>
+                  <td
+                    className={`px-2.5 py-2 text-right font-mono tabular-nums font-bold ${
+                      r.akumulasiAndil > 0 ? 'text-rose-700' : 'text-emerald-700'
+                    }`}
+                  >
+                    {formatAndil(r.akumulasiAndil, 4)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* 3.5 Generator Tabel Custom per Komoditas */}
+      <section className="rounded-lg border border-slate-200 bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
+          <div>
+            <h4 className="text-sm font-bold text-slate-900">
+              5. Generator Tabel Custom per Komoditas (Multi-Select)
+            </h4>
+            <p className="text-xs text-slate-500">
+              Pilih satu atau beberapa komoditas untuk menyusun tabel perkembangan deret waktu atau perbandingan antar-Kab/Kota se-Kalbar.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-md bg-slate-100 p-0.5">
+              <button
+                type="button"
+                onClick={() => setCustomViewMode('SERIES')}
+                className={`rounded px-2.5 py-1 text-xs font-semibold ${
+                  customViewMode === 'SERIES'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600'
+                }`}
+              >
+                Deret Waktu ({activeRegionName})
+              </button>
+              <button
+                type="button"
+                onClick={() => setCustomViewMode('CROSS_KALBAR')}
+                className={`rounded px-2.5 py-1 text-xs font-semibold ${
+                  customViewMode === 'CROSS_KALBAR'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600'
+                }`}
+              >
+                Lintas Kab/Kota Kalbar ({periodLabel})
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (customViewMode === 'SERIES') {
+                  exportTableToXlsx({
+                    fileName: `Custom_Komoditas_Series_${activeRegion}.xlsx`,
+                    sheetName: 'Custom_Series',
+                    title: `TABEL CUSTOM PERKEMBANGAN KOMODITAS — ${activeRegionName}`,
+                    headers: [
+                      'Periode',
+                      'Kode',
+                      'Komoditas',
+                      'IHK',
+                      'Inflasi MtM (%)',
+                      'Andil MtM',
+                      'Inflasi YoY (%)',
+                      'Andil YoY',
+                    ],
+                    rows: customSeriesRows.map((r) => [
+                      r.periodLabel,
+                      r.kodeKomoditas,
+                      r.namaKomoditas,
+                      Number(r.ihk.toFixed(2)),
+                      Number(r.infMom.toFixed(2)),
+                      Number(r.andilMom.toFixed(4)),
+                      Number(r.infYoy.toFixed(2)),
+                      Number(r.andilYoy.toFixed(4)),
+                    ]),
+                  });
+                } else {
+                  exportTableToXlsx({
+                    fileName: `Custom_Komoditas_Kalbar_${filter.tahun}_${filter.bulan}.xlsx`,
+                    sheetName: 'Custom_Kalbar',
+                    title: `TABEL CUSTOM KOMODITAS LINTAS KAB/KOTA KALBAR — ${periodLabel}`,
+                    headers: [
+                      'Kode',
+                      'Komoditas',
+                      ...kalbarRegions.flatMap((reg) => [
+                        `${reg.namaKota} - Inf ${indicatorLabel} (%)`,
+                        `${reg.namaKota} - Andil ${indicatorLabel}`,
+                      ]),
+                    ],
+                    rows: customCrossKalbarRows.map((r) => [
+                      r.kodeKomoditas,
+                      r.namaKomoditas,
+                      ...kalbarRegions.flatMap((reg) => {
+                        const cell = r.byRegion[reg.kodeKota];
+                        if (!cell) return [null, null];
+                        return [
+                          Number((filter.indicator === 'MOM' ? cell.infMom : cell.infYoy).toFixed(2)),
+                          Number((filter.indicator === 'MOM' ? cell.andilMom : cell.andilYoy).toFixed(4)),
+                        ];
+                      }),
+                    ]),
+                  });
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-md bg-sky-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-800 whitespace-nowrap"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Export Excel (.xlsx)</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Multi-select commodity picker */}
+        <div className="border-b border-slate-200 bg-slate-50/70 p-4 space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative w-72">
+              <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={customSearch}
+                onChange={(e) => setCustomSearch(e.target.value)}
+                placeholder="Tambah komoditas ke tabel custom..."
+                className="w-full rounded-md border border-slate-300 bg-white pl-8 pr-3 py-1.5 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {matchingCustomPicker.slice(0, 6).map((c) => (
+                <button
+                  key={`add-${c.kodeKomoditas}`}
+                  type="button"
+                  onClick={() => setSelectedCustomCodes((prev) => [...prev, c.kodeKomoditas])}
+                  className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-sky-50 hover:border-sky-300"
+                >
+                  <Plus className="h-3 w-3 text-sky-700" />
+                  <span>{c.namaKomoditas}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {selectedCustomCodes.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-slate-600 mr-1">
+                Komoditas Terpilih ({selectedCustomCodes.length}):
+              </span>
+              {selectedCustomCodes.map((code) => {
+                const name = catalog.find((c) => c.kodeKomoditas === code)?.namaKomoditas ?? code;
+                return (
+                  <button
+                    key={`sel-${code}`}
+                    type="button"
+                    onClick={() =>
+                      setSelectedCustomCodes((prev) => prev.filter((k) => k !== code))
+                    }
+                    className="inline-flex items-center gap-1 rounded bg-slate-900 px-2 py-1 text-[11px] font-semibold text-white hover:bg-slate-700"
+                  >
+                    <span>{name}</span>
+                    <X className="h-3 w-3 opacity-80" />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Custom Table Output */}
+        <div className="overflow-x-auto max-h-[420px]">
+          {customViewMode === 'SERIES' ? (
+            <table className="min-w-full text-xs border-collapse">
+              <thead className="bg-slate-50 text-slate-700 sticky top-0 z-10 border-b border-slate-200">
+                <tr>
+                  <th className="px-3 py-2 text-left font-semibold">Periode</th>
+                  <th className="px-3 py-2 text-left font-semibold">Kode</th>
+                  <th className="px-3 py-2 text-left font-semibold">Komoditas</th>
+                  <th className="px-3 py-2 text-right font-semibold">IHK</th>
+                  <th className="px-3 py-2 text-right font-semibold">Inf MtM (%)</th>
+                  <th className="px-3 py-2 text-right font-semibold">Andil MtM</th>
+                  <th className="px-3 py-2 text-right font-semibold">Inf YoY (%)</th>
+                  <th className="px-3 py-2 text-right font-semibold">Andil YoY</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {customSeriesRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="px-4 py-6 text-center text-slate-500">
+                      Pilih minimal 1 komoditas untuk melihat perkembangan deret waktu.
+                    </td>
+                  </tr>
+                ) : (
+                  customSeriesRows.map((r) => (
+                    <tr
+                      key={`cs-${r.tahun}-${r.bulan}-${r.kodeKomoditas}`}
+                      className="hover:bg-slate-50"
+                    >
+                      <td className="px-3 py-2 font-semibold text-slate-800 whitespace-nowrap">
+                        {r.periodLabel}
+                      </td>
+                      <td className="px-3 py-2 font-mono text-slate-500">{r.kodeKomoditas}</td>
+                      <td className="px-3 py-2 font-semibold text-slate-900">{r.namaKomoditas}</td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums">{formatIndex(r.ihk, 2)}</td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums">{formatSignedPct(r.infMom, 2)}</td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums font-semibold">
+                        {formatAndil(r.andilMom, 4)}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums">{formatSignedPct(r.infYoy, 2)}</td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums font-semibold">
+                        {formatAndil(r.andilYoy, 4)}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          ) : (
+            <table className="min-w-full text-xs border-collapse">
+              <thead className="bg-slate-50 text-slate-700 sticky top-0 z-10 border-b border-slate-200">
+                <tr>
+                  <th className="px-3 py-2 text-left font-semibold border-r border-slate-200">
+                    Komoditas
+                  </th>
+                  {kalbarRegions.map((reg) => (
+                    <th key={`ck-${reg.kodeKota}`} className="px-3 py-2 text-right font-semibold whitespace-nowrap">
+                      {reg.namaKota}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {customCrossKalbarRows.map((r) => (
+                  <tr key={`cc-${r.kodeKomoditas}`} className="hover:bg-slate-50">
+                    <td className="px-3 py-2 font-semibold text-slate-900 border-r border-slate-100 whitespace-nowrap">
+                      {r.namaKomoditas}
+                    </td>
+                    {kalbarRegions.map((reg) => {
+                      const cell = r.byRegion[reg.kodeKota];
+                      const andil = cell
+                        ? filter.indicator === 'MOM'
+                          ? cell.andilMom
+                          : cell.andilYoy
+                        : null;
+                      const inf = cell
+                        ? filter.indicator === 'MOM'
+                          ? cell.infMom
+                          : cell.infYoy
+                        : null;
+                      return (
+                        <td
+                          key={`cc-${r.kodeKomoditas}-${reg.kodeKota}`}
+                          className="px-3 py-2 text-right font-mono tabular-nums whitespace-nowrap"
+                        >
+                          {andil !== null && inf !== null ? (
+                            <div>
+                              <div className="font-bold text-slate-900">{formatAndil(andil, 4)}</div>
+                              <div className="text-[11px] text-slate-500">{formatSignedPct(inf, 2)}</div>
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </section>
+
+      {/* 3.6 Grafik & Tabel Standar Siap Paparan */}
+      <PaparanChartsSection
+        records={records}
+        filter={filter}
+        selectedKalbarRegion={activeRegion}
+      />
+    </div>
+  );
+};

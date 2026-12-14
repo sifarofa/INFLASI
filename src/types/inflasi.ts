@@ -278,3 +278,51 @@ export interface AngkaSementaraDataset {
   rows: AngkaSementaraRow[];
 }
 
+// ============================================================================
+// MODULAR STAGE-4: REKAP & EXPORT RATA-RATA HARGA BERDASARKAN KUALITAS
+// ============================================================================
+
+export type PriceAggregationMethod = 'ARITHMETIC' | 'GEOMETRIC';
+export type RangeAggregationBasis = 'MONTHLY_AVERAGE' | 'OBSERVATION_AVERAGE';
+
+export interface QualityMonthlyCell {
+  periodKey: string; // `${year}-${month}`
+  avgPrice: number | null;
+  obsCount: number;
+}
+
+export interface QualityPriceSummaryRow {
+  qualityKey: string; // `${regionCode}|${frequency}|${kodeKomoditas}|${qualityIdentifier}`
+  regionCode: KabKotaCode;
+  regionName: string;
+  frequency: RespondentFrequency;
+  kodeKomoditas: string;
+  komoditas: string;
+  kodeKualitas: string;
+  kualitas: string;
+  monthlyMap: Record<string, QualityMonthlyCell>;
+  activeMonthCount: number;
+  totalObsCount: number;
+  rangeAvgPrice: number | null;
+  minPrice: number | null;
+  maxPrice: number | null;
+  pctChange: number | null;
+}
+
+export interface CommodityQualityAverageRow {
+  commodityKey: string; // `${regionCode}|${frequency}|${kodeKomoditas}`
+  regionCode: KabKotaCode;
+  regionName: string;
+  frequency: RespondentFrequency;
+  kodeKomoditas: string;
+  komoditas: string;
+  selectedQualityCount: number;
+  selectedQualityNames: string[];
+  monthlyMap: Record<string, QualityMonthlyCell>;
+  activeMonthCount: number;
+  totalObsCount: number;
+  rangeAvgPrice: number | null;
+  minPrice: number | null;
+  maxPrice: number | null;
+  pctChange: number | null;
+}

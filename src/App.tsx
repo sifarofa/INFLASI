@@ -9,6 +9,7 @@ import {
   Loader2,
   LogOut,
   Menu,
+  Presentation,
   RotateCcw,
   Table2,
   Trophy,
@@ -27,8 +28,9 @@ import { LembarKerjaView } from './components/LembarKerjaView';
 import { UpdateDataView } from './components/UpdateDataView';
 import { RespondentRHView } from './components/RespondentRHView';
 import { AngkaSementaraRankingView } from './components/AngkaSementaraRankingView';
+import { RilisPaparanView } from './components/rilis/RilisPaparanView';
 
-type ActiveTab = 'dashboard' | 'lk' | 'update' | 'responden' | 'ranking';
+type ActiveTab = 'dashboard' | 'lk' | 'update' | 'responden' | 'ranking' | 'rilis';
 
 export default function App() {
   const {
@@ -43,6 +45,7 @@ export default function App() {
     connectionStatus,
     supabaseError,
     availablePeriods,
+    availableRespondentPeriods,
     currentPeriodHasSupabaseData,
     setPeriod,
     applyMonthlyUpload,
@@ -52,6 +55,7 @@ export default function App() {
     updateRespondentAnnotation,
     updateRespondentPrice,
     resetRespondentPrice,
+    loadRespondentDatasetsForRange,
     resetToInitialData,
   } = useInflationStore();
 
@@ -129,6 +133,12 @@ export default function App() {
           subtitle: 'Angka Sementara & Kalbar',
           icon: Trophy,
         },
+        {
+          id: 'rilis',
+          label: 'Rilis & Paparan Inflasi',
+          subtitle: 'BRS, Lintas Wilayah & Paparan',
+          icon: Presentation,
+        },
       ]
     : [
         {
@@ -148,6 +158,12 @@ export default function App() {
           label: 'RH Responden',
           subtitle: 'Data Responden Wilayah',
           icon: Users,
+        },
+        {
+          id: 'rilis',
+          label: 'Rilis & Paparan Inflasi',
+          subtitle: 'BRS, Lintas Wilayah & Paparan',
+          icon: Presentation,
         },
       ];
 
@@ -337,34 +353,36 @@ export default function App() {
 
             <div className="flex flex-wrap items-center gap-2.5 shrink-0 relative">
               {/* Pemilih Periode Aktif (Bulan & Tahun) di Header Utama */}
-              <div className="flex items-center gap-1.5">
-                <label htmlFor="global-month" className="text-xs font-semibold text-slate-500 whitespace-nowrap">
-                  Periode:
-                </label>
-                <select
-                  id="global-month"
-                  value={period.month}
-                  onChange={(e) => setPeriod({ ...period, month: Number(e.target.value) })}
-                  className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-900 focus:border-slate-900 focus:outline-none"
-                >
-                  {BULAN_OPTIONS.map((b) => (
-                    <option key={b.value} value={b.value}>
-                      {b.label}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  aria-label="Tahun periode"
-                  type="number"
-                  min={2020}
-                  max={2035}
-                  value={period.year}
-                  onChange={(e) =>
-                    setPeriod({ ...period, year: Number(e.target.value) || period.year })
-                  }
-                  className="w-16 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-mono font-bold text-slate-900 tabular-nums focus:border-slate-900 focus:outline-none"
-                />
-              </div>
+              {safeTab !== 'rilis' && (
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor="global-month" className="text-xs font-semibold text-slate-500 whitespace-nowrap">
+                    Periode:
+                  </label>
+                  <select
+                    id="global-month"
+                    value={period.month}
+                    onChange={(e) => setPeriod({ ...period, month: Number(e.target.value) })}
+                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-900 focus:border-slate-900 focus:outline-none"
+                  >
+                    {BULAN_OPTIONS.map((b) => (
+                      <option key={b.value} value={b.value}>
+                        {b.label}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    aria-label="Tahun periode"
+                    type="number"
+                    min={2020}
+                    max={2035}
+                    value={period.year}
+                    onChange={(e) =>
+                      setPeriod({ ...period, year: Number(e.target.value) || period.year })
+                    }
+                    className="w-16 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-mono font-bold text-slate-900 tabular-nums focus:border-slate-900 focus:outline-none"
+                  />
+                </div>
+              )}
 
               {/* Badge Status Koneksi Supabase / Mode Lokal */}
               <div
@@ -401,7 +419,7 @@ export default function App() {
                 )}
               </div>
 
-              {isProvinsi && safeTab !== 'ranking' && (
+              {isProvinsi && safeTab !== 'ranking' && safeTab !== 'rilis' && (
                 <div className="relative">
                   <button
                     type="button"
@@ -448,7 +466,7 @@ export default function App() {
                 </div>
               )}
 
-              {safeTab !== 'ranking' && (
+              {safeTab !== 'ranking' && safeTab !== 'rilis' && (
                 <div className="relative">
                   {isProvinsi ? (
                     <>
@@ -523,7 +541,7 @@ export default function App() {
         </header>
 
         {/* Single Unified Context Toolbar (Source of truth for active Wilayah across Dashboard, LK, Update Data & Responden) */}
-        {safeTab !== 'ranking' && (
+        {safeTab !== 'ranking' && safeTab !== 'rilis' && (
           <div className="border-b border-slate-200 bg-white">
             <div className="px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-3 text-xs">
               <div className="flex flex-wrap items-center gap-2.5 text-slate-600 font-medium">
@@ -589,6 +607,7 @@ export default function App() {
         )}
 
         {safeTab !== 'ranking' &&
+          safeTab !== 'rilis' &&
           connectionStatus === 'connected' &&
           currentPeriodHasSupabaseData === false &&
           availablePeriods.length > 0 && (
@@ -670,6 +689,9 @@ export default function App() {
               onUpdateObservationAnnotation={updateRespondentAnnotation}
               onUpdateObservationPrice={updateRespondentPrice}
               onResetObservationPrice={resetRespondentPrice}
+              availableRespondentPeriods={availableRespondentPeriods}
+              onSelectPeriod={setPeriod}
+              onLoadDatasetsForRange={loadRespondentDatasetsForRange}
               onApplyCalculatedRhToLK={
                 isProvinsi
                   ? (regionCode, rhUpdates, sourceLabel) =>
@@ -692,6 +714,8 @@ export default function App() {
           )}
 
           {safeTab === 'ranking' && isProvinsi && <AngkaSementaraRankingView />}
+
+          {safeTab === 'rilis' && <RilisPaparanView connectionStatus={connectionStatus} />}
         </main>
       </div>
     </div>
