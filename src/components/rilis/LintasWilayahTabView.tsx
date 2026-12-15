@@ -250,7 +250,13 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
           { key: 'no', label: 'No', align: 'center', minWidth: 44 },
           { key: 'komoditas', label: 'Komoditas', align: 'left', minWidth: 250 },
           { key: 'inf', label: `Inf ${indicatorLabel}`, align: 'right', minWidth: 100 },
-          { key: 'andil', label: `Andil ${indicatorLabel}`, align: 'right', minWidth: 110, highlightHeader: true },
+          {
+            key: 'andil',
+            label: `Andil ${indicatorLabel}`,
+            align: 'right',
+            minWidth: 110,
+            highlightHeader: true,
+          },
         ],
         rows: top10Wilayah.topInflation.map((r, idx) => ({
           cells: [
@@ -284,7 +290,13 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
           { key: 'no', label: 'No', align: 'center', minWidth: 44 },
           { key: 'komoditas', label: 'Komoditas', align: 'left', minWidth: 250 },
           { key: 'inf', label: `Inf ${indicatorLabel}`, align: 'right', minWidth: 100 },
-          { key: 'andil', label: `Andil ${indicatorLabel}`, align: 'right', minWidth: 110, highlightHeader: true },
+          {
+            key: 'andil',
+            label: `Andil ${indicatorLabel}`,
+            align: 'right',
+            minWidth: 110,
+            highlightHeader: true,
+          },
         ],
         rows: top10Wilayah.topDeflation.map((r, idx) => ({
           cells: [
@@ -320,7 +332,11 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
       return {
         cells: [
           { text: String(idx + 1), mono: true, color: '#64748b', bgColor: '#f8fafc' },
-          { text: inf ? inf.namaKomoditas : '—', bold: Boolean(inf), color: inf ? '#0f172a' : '#94a3b8' },
+          {
+            text: inf ? inf.namaKomoditas : '—',
+            bold: Boolean(inf),
+            color: inf ? '#0f172a' : '#94a3b8',
+          },
           {
             text: inf ? formatSignedPct(getInfByIndicator(inf, filter.indicator), 2) : '—',
             mono: true,
@@ -333,7 +349,11 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
             color: inf ? '#be123c' : '#94a3b8',
             bgColor: inf ? '#fff1f2' : '#ffffff',
           },
-          { text: def ? def.namaKomoditas : '—', bold: Boolean(def), color: def ? '#0f172a' : '#94a3b8' },
+          {
+            text: def ? def.namaKomoditas : '—',
+            bold: Boolean(def),
+            color: def ? '#0f172a' : '#94a3b8',
+          },
           {
             text: def ? formatSignedPct(getInfByIndicator(def, filter.indicator), 2) : '—',
             mono: true,
@@ -592,9 +612,9 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
         >
           {(
             [
-              { id: 'top10', label: '1. Top 10 per Kab/Kota' },
-              { id: 'jejer', label: '2. Tabel Jejer 10 Komoditas' },
-              { id: 'sbh20', label: '3. Tabel Jejer 20 Komoditas SBH' },
+              { id: 'top10', label: 'Top 10 per Kab/Kota' },
+              { id: 'jejer', label: 'Tabel Jejer 10 Komoditas' },
+              { id: 'sbh20', label: 'Tabel Jejer 20 Komoditas SBH' },
             ] as const
           ).map((tab) => (
             <button
@@ -621,8 +641,8 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
 
       {/* Sub-Tab 1: Top 10 per Kab/Kota */}
       {activeSubTab === 'top10' && (
-        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4">
+        <section className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
             <div>
               <h2 className="text-sm font-bold text-slate-900">
                 Top 10 Komoditas Pendorong &amp; Penahan ({indicatorLabel}) — {activeTop10RegionName}
@@ -639,7 +659,7 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
                   top10Wilayah.topInflation.length === 0 &&
                   top10Wilayah.topDeflation.length === 0
                 }
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 disabled:opacity-50 transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
               >
                 <ImageDown className="h-3.5 w-3.5" />
                 <span>Download PNG</span>
@@ -647,10 +667,10 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
               <button
                 type="button"
                 onClick={handleExportKabTop10}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800 whitespace-nowrap"
               >
                 <Download className="h-3.5 w-3.5" />
-                <span>Export Excel</span>
+                <span>Export Excel (.xlsx)</span>
               </button>
             </div>
           </div>
@@ -658,25 +678,20 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
             {/* Top 10 Inflasi */}
             <div className="min-w-0">
-              <div className="bg-slate-50/70 border-b border-slate-200 px-5 py-2.5 flex items-center justify-between gap-2">
-                <span className="text-sm font-bold text-slate-800">
-                  Top 10 Pendorong Inflasi ({indicatorLabel})
+              <div className="bg-rose-50/70 border-b border-slate-200 px-4 py-2.5 flex items-center justify-between gap-2">
+                <span className="text-sm font-bold text-rose-700">
+                  Top 10 Pendorong Inflasi ({indicatorLabel}) — {activeTop10RegionName}
                 </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleDownloadKabTop10Png('INFLASI')}
-                    disabled={top10Wilayah.topInflation.length === 0}
-                    title="Download PNG Top 10 Pendorong Inflasi"
-                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 hover:border-slate-300 disabled:opacity-40 transition-colors"
-                  >
-                    <ImageDown className="h-3 w-3" />
-                    <span>PNG</span>
-                  </button>
-                  <span className="rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-rose-600">
-                    Positif (+)
-                  </span>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadKabTop10Png('INFLASI')}
+                  disabled={top10Wilayah.topInflation.length === 0}
+                  title="Download PNG Top 10 Pendorong Inflasi"
+                  className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-40 whitespace-nowrap"
+                >
+                  <ImageDown className="h-3 w-3" />
+                  <span>PNG</span>
+                </button>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full table-fixed text-sm border-collapse">
@@ -726,25 +741,20 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
 
             {/* Top 10 Deflasi */}
             <div className="min-w-0">
-              <div className="bg-slate-50/70 border-b border-slate-200 px-5 py-2.5 flex items-center justify-between gap-2">
-                <span className="text-sm font-bold text-slate-800">
-                  Top 10 Pendorong Deflasi ({indicatorLabel})
+              <div className="bg-emerald-50/70 border-b border-slate-200 px-4 py-2.5 flex items-center justify-between gap-2">
+                <span className="text-sm font-bold text-emerald-700">
+                  Top 10 Pendorong Deflasi ({indicatorLabel}) — {activeTop10RegionName}
                 </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleDownloadKabTop10Png('DEFLASI')}
-                    disabled={top10Wilayah.topDeflation.length === 0}
-                    title="Download PNG Top 10 Pendorong Deflasi"
-                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 hover:border-slate-300 disabled:opacity-40 transition-colors"
-                  >
-                    <ImageDown className="h-3 w-3" />
-                    <span>PNG</span>
-                  </button>
-                  <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-600">
-                    Negatif (-)
-                  </span>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadKabTop10Png('DEFLASI')}
+                  disabled={top10Wilayah.topDeflation.length === 0}
+                  title="Download PNG Top 10 Pendorong Deflasi"
+                  className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-40 whitespace-nowrap"
+                >
+                  <ImageDown className="h-3 w-3" />
+                  <span>PNG</span>
+                </button>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full table-fixed text-sm border-collapse">
@@ -797,14 +807,14 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
 
       {/* Sub-Tab 2: Tabel Jejer 10 (atau 20) Komoditas */}
       {activeSubTab === 'jejer' && (
-        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4">
+        <section className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
             <div>
               <h2 className="text-sm font-bold text-slate-900">
                 Tabel Jejer {jejerLimit} Komoditas — Andil {jejerIndicator === 'MOM' ? 'MtM' : 'YoY'} ({periodLabel})
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Menampilkan {displayJejerRows.length} komoditas · Klik header kolom untuk urutkan (↑↓) · Sel kuning = tidak masuk paket SBH
+                Menampilkan {displayJejerRows.length} komoditas · Klik header kolom untuk urutkan (↑↓) · Sel kuning = tidak masuk paket SBH wilayah
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -824,7 +834,7 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
                 type="button"
                 onClick={handleDownloadJejerMatrixPng}
                 disabled={displayJejerRows.length === 0}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 disabled:opacity-50 transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
               >
                 <ImageDown className="h-3.5 w-3.5" />
                 <span>Download PNG</span>
@@ -834,10 +844,10 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
                 onClick={() =>
                   handleExportJejerMatrix(jejerIndicator, jejerMatrix.columns, displayJejerRows)
                 }
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800 whitespace-nowrap"
               >
                 <Download className="h-3.5 w-3.5" />
-                <span>Export Excel</span>
+                <span>Export Excel (.xlsx)</span>
               </button>
             </div>
           </div>
@@ -914,12 +924,12 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
                 <tr>
                   <th
                     rowSpan={2}
-                    className="sticky left-0 z-30 bg-slate-50 text-slate-800 px-2.5 py-2 text-center font-semibold border-b border-r border-slate-200 w-[116px] min-w-[116px]"
+                    className="sticky left-0 z-30 bg-slate-100 text-slate-900 px-2.5 py-2 text-center font-bold border-b border-r border-slate-300 w-[116px] min-w-[116px]"
                   >
                     <button
                       type="button"
                       onClick={() => handleJejerHeaderSort('kode', 'asc')}
-                      className="inline-flex items-center justify-center gap-1 w-full hover:text-slate-950"
+                      className="inline-flex items-center justify-center gap-1 w-full hover:text-sky-700"
                     >
                       <span>Kode</span>
                       {renderSortIcon(currentJejerSort, 'kode')}
@@ -927,12 +937,12 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
                   </th>
                   <th
                     rowSpan={2}
-                    className="sticky left-[116px] z-30 bg-slate-50 text-slate-800 px-3 py-2 text-left font-semibold border-b border-r border-slate-300 min-w-[230px]"
+                    className="sticky left-[116px] z-30 bg-slate-100 text-slate-900 px-3 py-2 text-left font-bold border-b border-r-2 border-slate-700 min-w-[230px]"
                   >
                     <button
                       type="button"
                       onClick={() => handleJejerHeaderSort('nama', 'asc')}
-                      className="inline-flex items-center justify-between gap-2 w-full hover:text-slate-950"
+                      className="inline-flex items-center justify-between gap-2 w-full hover:text-sky-700"
                     >
                       <span>Nama Komoditas</span>
                       {renderSortIcon(currentJejerSort, 'nama')}
@@ -940,7 +950,7 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
                   </th>
                   <th
                     colSpan={jejerMatrix.columns.length}
-                    className="bg-slate-100 text-slate-800 px-3 py-1.5 text-center font-bold border-b border-slate-200"
+                    className="bg-amber-400 text-slate-950 px-3 py-1.5 text-center font-bold border-b border-amber-500"
                   >
                     Andil {jejerIndicator === 'MOM' ? 'MtM' : 'YoY'}
                   </th>
@@ -953,22 +963,18 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
                     return (
                       <th
                         key={`jh-${col.kodeKota}`}
-                        className={`px-2.5 py-1.5 text-right font-semibold border-b border-r border-slate-200 min-w-[108px] whitespace-nowrap transition-colors ${
-                          isActiveSort
-                            ? 'bg-sky-50 text-slate-950'
-                            : col.kodeKota === KALBAR_PROVINCE_CODE
-                            ? 'bg-slate-100 text-slate-900'
-                            : 'bg-slate-50 text-slate-800'
+                        className={`px-2.5 py-1.5 text-right font-bold border-b border-r border-slate-300 min-w-[108px] whitespace-nowrap transition-colors ${
+                          isActiveSort ? 'bg-amber-200 text-slate-950' : 'bg-amber-100 text-slate-900'
                         }`}
                       >
                         <button
                           type="button"
                           onClick={() => handleJejerHeaderSort(sortKey, defaultDir)}
-                          className="inline-flex items-center justify-end gap-1.5 w-full hover:text-slate-950"
+                          className="inline-flex items-center justify-end gap-1.5 w-full hover:text-sky-900"
                         >
                           <div className="text-right">
                             <div className="font-mono text-xs">{col.displayCode}</div>
-                            <div className="text-[10px] font-medium text-slate-500">
+                            <div className="text-[10px] font-semibold text-slate-600">
                               {col.shortName}
                             </div>
                           </div>
@@ -1048,8 +1054,8 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
 
       {/* Sub-Tab 3: Tabel Jejer 20 Komoditas SBH */}
       {activeSubTab === 'sbh20' && (
-        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4">
+        <section className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
             <div>
               <h2 className="text-sm font-bold text-slate-900">
                 Tabel Jejer 20 Komoditas Andil Terbesar SBH ({indicatorLabel})
@@ -1073,7 +1079,7 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
               <button
                 type="button"
                 onClick={() => setSbhModalOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
               >
                 <SlidersHorizontal className="h-3.5 w-3.5" />
                 <span>Atur 20 Komoditas SBH</span>
@@ -1082,7 +1088,7 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
                 type="button"
                 onClick={handleDownloadJejerSbhPng}
                 disabled={filteredSortedSbhRows.length === 0}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 disabled:opacity-50 transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
               >
                 <ImageDown className="h-3.5 w-3.5" />
                 <span>Download PNG</span>
@@ -1090,23 +1096,23 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
               <button
                 type="button"
                 onClick={handleExportJejerSbh}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800 whitespace-nowrap"
               >
                 <Download className="h-3.5 w-3.5" />
-                <span>Export Excel</span>
+                <span>Export Excel (.xlsx)</span>
               </button>
             </div>
           </div>
 
           <div className="overflow-x-auto max-h-[640px]">
             <table className="min-w-full text-xs border-collapse">
-              <thead className="bg-slate-50 text-slate-700 sticky top-0 z-20 border-b border-slate-200">
+              <thead className="bg-slate-900 text-white sticky top-0 z-20">
                 <tr>
-                  <th className="sticky left-0 z-30 bg-slate-50 px-3 py-2.5 text-left font-bold border-r border-slate-200 min-w-[260px]">
+                  <th className="sticky left-0 z-30 bg-slate-900 px-3 py-2.5 text-left font-bold border-r border-slate-700 min-w-[260px]">
                     <button
                       type="button"
                       onClick={() => setSbhSort((prev) => toggleColumnSort(prev, 'nama', 'asc'))}
-                      className="inline-flex items-center justify-between gap-2 w-full hover:text-slate-950"
+                      className="inline-flex items-center justify-between gap-2 w-full hover:text-sky-200"
                     >
                       <span>Komoditas Andil Terbesar SBH</span>
                       {renderSortIcon(sbhSort, 'nama')}
@@ -1118,8 +1124,8 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
                     return (
                       <th
                         key={`sbh-col-${col.kodeKota}`}
-                        className={`px-3 py-2.5 text-right font-bold border-r border-slate-200 min-w-[116px] whitespace-nowrap ${
-                          col.regionLevel === 'PROVINSI' ? 'bg-slate-100 text-slate-900' : ''
+                        className={`px-3 py-2.5 text-right font-bold border-r border-slate-700 min-w-[116px] whitespace-nowrap ${
+                          col.regionLevel === 'PROVINSI' ? 'bg-sky-900' : ''
                         }`}
                       >
                         <button
@@ -1127,10 +1133,10 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
                           onClick={() =>
                             setSbhSort((prev) => toggleColumnSort(prev, sortKey, defaultDir))
                           }
-                          className="inline-flex items-center justify-end gap-1.5 w-full hover:text-slate-950"
+                          className="inline-flex items-center justify-end gap-1.5 w-full hover:text-sky-200"
                         >
                           <div className="text-right">
-                            <div className="font-mono text-[11px] text-slate-500">
+                            <div className="font-mono text-[11px] text-slate-300">
                               {col.kodeKota === KALBAR_PROVINCE_CODE ? '6100' : col.kodeKota}
                             </div>
                             <div>{col.namaKota}</div>

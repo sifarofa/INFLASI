@@ -1228,16 +1228,10 @@ export const PaparanKalbarTabView: React.FC<PaparanKalbarTabViewProps> = ({
             startSerial={startSerial}
             endSerial={endSerial}
             rangeLabel={rangeLabel}
-            rangeMode={freqRangeMode}
-            onApplyPresetRange={applyPresetRange}
-            onChangeCustomStart={(nextStart) => {
+            availablePeriods={availablePeriods}
+            onCustomRangeChange={(nextStart, nextEnd) => {
               setCustomStartKey(nextStart);
-              if (!customEndKey) setCustomEndKey(effectiveEndKey);
-              setFreqRangeMode('CUSTOM');
-            }}
-            onChangeCustomEnd={(nextEnd) => {
               setCustomEndKey(nextEnd);
-              if (!customStartKey) setCustomStartKey(effectiveStartKey);
               setFreqRangeMode('CUSTOM');
             }}
           />

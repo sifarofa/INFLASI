@@ -1,33 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Download, ImageDown, Search, X } from 'lucide-react';
-import type { RilisInflasiRecord } from '../../types/rilisInflasi';
-import { BULAN_OPTIONS } from '../../data/regions';
+import { Check, ChevronDown, Download, ImageDown, Search } from 'lucide-react';
+import type { GlobalRilisFilter, RilisInflasiRecord } from '../../types/rilisInflasi';
 import {
   getAvailablePeriods,
   getCommodityCatalog,
   getCustomCommodityTimeSeries,
+  type AvailablePeriodItem,
 } from '../../utils/rilisInflasiAnalytics';
-import { formatFullBulanTahun, formatShortBulanTahun } from '../../utils/rilisInflasiParser';
+import { formatFullBulanTahun } from '../../utils/rilisInflasiParser';
 import { formatAndil, formatIndex, formatSignedPct } from '../../utils/formatters';
 import { downloadSvgChartAsPng, exportTableToXlsx } from '../../utils/rilisExcelAndChartExport';
 
-interface PaparanCommodityAndilChartProps {
-  records: RilisInflasiRecord[];
-  selectedKalbarRegion: string;
-  activeRegionName: string;
-  startSerial: number;
-  endSerial: number;
-  rangeMode: 'ALL' | 'LAST_12' | 'ACTIVE_YEAR' | 'CUSTOM';
-  activeYear: number;
-  onApplyPresetRange: (mode: 'ALL' | 'LAST_12' | 'ACTIVE_YEAR') => void;
-  onChangeCustomStart: (periodKey: string) => void;
-  onChangeCustomEnd: (periodKey: string) => void;
-}
-
-type SeriesMetricMode = 'MOM' | 'YOY' | 'BOTH';
-type BarColorScheme = 'SLIDE' | 'BPS';
-
-const MONTH_SHORT_ID = [
+const SHORT_MONTHS_ID = [
   'Jan',
   'Feb',
   'Mar',
@@ -42,193 +26,320 @@ const MONTH_SHORT_ID = [
   'Des',
 ];
 
-function formatDotAndil(val: number): string {
-  const safe = Math.abs(val) < 0.00005 ? 0 : val;
-  return safe.toFixed(4);
+const FULL_MONTHS_UPPER_ID = [
+  'JANUARI',
+  'FEBRUARI',
+  'MARET',
+  'APRIL',
+  'MEI',
+  'JUNI',
+  'JULI',
+  'AGUSTUS',
+  'SEPTEMBER',
+  'OKTOBER',
+  'NOVEMBER',
+  'DESEMBER',
+];
+
+type SeriesMetricMode = 'MOM' | 'YOY' | 'BOTH';
+type ColorPaletteMode = 'SLIDE_GREEN' | 'BPS_ROSE';
+
+interface PaparanCommodityAndilChartProps {
+  records: RilisInflasiRecord[];
+  filter: GlobalRilisFilter;
+  activeRegion: string;
+  activeRegionName: string;
+  startSerial?: number;
+  endSerial?: number;
+  availablePeriods?: AvailablePeriodItem[];
+  onCustomRangeChange?: (startKey: string, endKey: string) => void;
+}
+
+interface TimelineSlot {
+  tahun: number;
+  bulan: number;
+  serial: number;
+  key: string;
+  shortMonth: string;
+  fullLabel: string;
+  ihk: number | null;
+  infMom: number | null;
+  andilMom: number | null;
+  infYoy: number | null;
+  andilYoy: number | null;
+}
+
+function toPeriodKey(tahun: number, bulan: number): string {
+  return `${tahun}-${String(bulan).padStart(2, '0')}`;
+}
+
+function formatDecimal4(val: number): string {
+  const fixed = val.toFixed(4);
+  return fixed === '-0.0000' ? '0.0000' : fixed;
 }
 
 export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProps> = ({
   records,
-  selectedKalbarRegion,
+  filter,
+  activeRegion,
   activeRegionName,
   startSerial,
   endSerial,
-  rangeMode,
-  activeYear,
-  onApplyPresetRange,
-  onChangeCustomStart,
-  onChangeCustomEnd,
+  availablePeriods: propPeriods,
+  onCustomRangeChange,
 }) => {
-  const momSvgRef = useRef<SVGSVGElement | null>(null);
-  const yoySvgRef = useRef<SVGSVGElement | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
   const pickerRef = useRef<HTMLDivElement | null>(null);
 
-  const catalog = useMemo(() => {
-    const regionScoped = records.filter(
-      (r) => r.kodeKota === selectedKalbarRegion && r.flag === 3
-    );
-    const list = getCommodityCatalog(regionScoped.length > 0 ? regionScoped : records);
-    return list;
-  }, [records, selectedKalbarRegion]);
+  const catalog = useMemo(() => getCommodityCatalog(records), [records]);
+  const fallbackPeriods = useMemo(() => getAvailablePeriods(records), [records]);
+  const chronologicalPeriods = useMemo(
+    () => [...(propPeriods ?? fallbackPeriods)].reverse(),
+    [propPeriods, fallbackPeriods]
+  );
 
-  const defaultCommodityCode = useMemo(() => {
-    const minyak = catalog.find((c) =>
-      c.namaKomoditas.toLowerCase().includes('minyak goreng')
-    );
+  // Default commodity: Minyak Goreng if available, else top commodity
+  const defaultCode = useMemo(() => {
+    const minyak = catalog.find((c) => /minyak\s+goreng/i.test(c.namaKomoditas));
     if (minyak) return minyak.kodeKomoditas;
-    const beras = catalog.find((c) => c.namaKomoditas.toLowerCase() === 'beras');
-    if (beras) return beras.kodeKomoditas;
-    return catalog[0]?.kodeKomoditas ?? '';
+    const beras = catalog.find((c) => /\bberas\b/i.test(c.namaKomoditas));
+    return beras?.kodeKomoditas ?? catalog[0]?.kodeKomoditas ?? '';
   }, [catalog]);
 
-  const [selectedCode, setSelectedCode] = useState<string>(defaultCommodityCode);
-  const [metricMode, setMetricMode] = useState<SeriesMetricMode>('MOM');
-  const [colorScheme, setColorScheme] = useState<BarColorScheme>('SLIDE');
+  const [selectedCode, setSelectedCode] = useState<string>(defaultCode);
+  const [metricMode, setMetricMode] = useState<SeriesMetricMode>(
+    filter.indicator === 'MOM' ? 'MOM' : 'YOY'
+  );
+  const [paletteMode, setPaletteMode] = useState<ColorPaletteMode>('SLIDE_GREEN');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!selectedCode && defaultCommodityCode) {
-      setSelectedCode(defaultCommodityCode);
-    } else if (
-      selectedCode &&
-      catalog.length > 0 &&
-      !catalog.some((c) => c.kodeKomoditas === selectedCode)
-    ) {
-      setSelectedCode(defaultCommodityCode);
-    }
-  }, [catalog, selectedCode, defaultCommodityCode]);
+  // Local period override when parent doesn't supply controlled callbacks
+  const [localStartKey, setLocalStartKey] = useState<string>('');
+  const [localEndKey, setLocalEndKey] = useState<string>('');
 
   useEffect(() => {
-    if (!pickerOpen) return;
-    const onOutside = (e: MouseEvent) => {
+    if (!selectedCode && defaultCode) {
+      setSelectedCode(defaultCode);
+    } else if (selectedCode && catalog.length > 0 && !catalog.some((c) => c.kodeKomoditas === selectedCode)) {
+      setSelectedCode(defaultCode);
+    }
+  }, [catalog, defaultCode, selectedCode]);
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
       if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
         setPickerOpen(false);
       }
     };
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setPickerOpen(false);
-    };
-    document.addEventListener('mousedown', onOutside);
-    document.addEventListener('keydown', onEsc);
-    return () => {
-      document.removeEventListener('mousedown', onOutside);
-      document.removeEventListener('keydown', onEsc);
-    };
-  }, [pickerOpen]);
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
-  const availablePeriods = useMemo(() => getAvailablePeriods(records), [records]);
-  const chronologicalPeriods = useMemo(
-    () => [...availablePeriods].reverse(),
-    [availablePeriods]
-  );
-
-  const minSerial = Math.min(startSerial, endSerial);
-  const maxSerial = Math.max(startSerial, endSerial);
-
-  const toPeriodKey = (tahun: number, bulan: number) =>
-    `${tahun}-${String(bulan).padStart(2, '0')}`;
-
-  const startKey = toPeriodKey(Math.floor(minSerial / 12), (minSerial % 12) + 1);
-  const endKey = toPeriodKey(Math.floor(maxSerial / 12), (maxSerial % 12) + 1);
-
-  const selectedCommodity = useMemo(
+  const effectiveCommodity = useMemo(
     () => catalog.find((c) => c.kodeKomoditas === selectedCode) ?? catalog[0] ?? null,
     [catalog, selectedCode]
   );
 
   const filteredCatalog = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return catalog;
-    return catalog.filter(
-      (c) =>
-        c.namaKomoditas.toLowerCase().includes(q) ||
-        c.kodeKomoditas.toLowerCase().includes(q)
-    );
+    if (!q) return catalog.slice(0, 40);
+    return catalog
+      .filter(
+        (c) =>
+          c.namaKomoditas.toLowerCase().includes(q) ||
+          c.kodeKomoditas.toLowerCase().includes(q)
+      )
+      .slice(0, 40);
   }, [catalog, searchQuery]);
 
-  const seriesPoints = useMemo(() => {
-    if (!selectedCommodity) return [];
-    const allRows = getCustomCommodityTimeSeries(records, selectedKalbarRegion, [
-      selectedCommodity.kodeKomoditas,
-    ]);
-    return allRows
-      .filter((r) => {
-        const s = r.tahun * 12 + (r.bulan - 1);
-        return s >= minSerial && s <= maxSerial;
-      })
-      .map((r) => ({
-        ...r,
-        key: `${r.tahun}-${String(r.bulan).padStart(2, '0')}`,
-        shortMonth: MONTH_SHORT_ID[r.bulan - 1] ?? String(r.bulan),
-      }));
-  }, [records, selectedKalbarRegion, selectedCommodity, minSerial, maxSerial]);
+  // Determine active start & end period serials
+  const oldest = chronologicalPeriods[0];
+  const newest = chronologicalPeriods[chronologicalPeriods.length - 1];
 
-  const startFullLabel = useMemo(() => {
-    const first = seriesPoints[0];
-    if (first) return formatFullBulanTahun(first.tahun, first.bulan);
-    return formatFullBulanTahun(Math.floor(minSerial / 12), (minSerial % 12) + 1);
-  }, [seriesPoints, minSerial]);
+  const activeRange = useMemo(() => {
+    let sSer: number;
+    let eSer: number;
 
-  const endFullLabel = useMemo(() => {
-    const last = seriesPoints[seriesPoints.length - 1];
-    if (last) return formatFullBulanTahun(last.tahun, last.bulan);
-    return formatFullBulanTahun(Math.floor(maxSerial / 12), (maxSerial % 12) + 1);
-  }, [seriesPoints, maxSerial]);
+    if (localStartKey && localEndKey && !onCustomRangeChange) {
+      const [sy, sm] = localStartKey.split('-').map(Number);
+      const [ey, em] = localEndKey.split('-').map(Number);
+      sSer = sy * 12 + (sm - 1);
+      eSer = ey * 12 + (em - 1);
+    } else if (startSerial !== undefined && endSerial !== undefined) {
+      sSer = startSerial;
+      eSer = endSerial;
+    } else {
+      const sY = oldest?.tahun ?? filter.tahun;
+      const sM = oldest?.bulan ?? 1;
+      const eY = newest?.tahun ?? filter.tahun;
+      const eM = newest?.bulan ?? filter.bulan;
+      sSer = sY * 12 + (sM - 1);
+      eSer = eY * 12 + (eM - 1);
+    }
 
-  const hoveredPoint = useMemo(() => {
-    if (!hoveredKey) return null;
-    return seriesPoints.find((p) => p.key === hoveredKey) ?? null;
-  }, [seriesPoints, hoveredKey]);
+    const minS = Math.min(sSer, eSer);
+    const maxS = Math.max(sSer, eSer);
+    const minY = Math.floor(minS / 12);
+    const minM = (minS % 12) + 1;
+    const maxY = Math.floor(maxS / 12);
+    const maxM = (maxS % 12) + 1;
 
-  const posBarColor = colorScheme === 'SLIDE' ? '#00a651' : '#e11d48';
-  const negBarColor = colorScheme === 'SLIDE' ? '#ef4444' : '#059669';
-  const pillBgColor = colorScheme === 'SLIDE' ? '#00a651' : '#0f172a';
-
-  const summaryStats = useMemo(() => {
-    if (seriesPoints.length === 0) return null;
-    const calc = (key: 'andilMom' | 'andilYoy') => {
-      let sum = 0;
-      let maxVal = -Infinity;
-      let minVal = Infinity;
-      let maxLabel = '';
-      let minLabel = '';
-      for (const p of seriesPoints) {
-        const v = p[key];
-        sum += v;
-        if (v > maxVal) {
-          maxVal = v;
-          maxLabel = p.periodLabel;
-        }
-        if (v < minVal) {
-          minVal = v;
-          minLabel = p.periodLabel;
-        }
-      }
-      return {
-        avg: sum / seriesPoints.length,
-        sum,
-        maxVal,
-        maxLabel,
-        minVal,
-        minLabel,
-      };
-    };
     return {
-      mom: calc('andilMom'),
-      yoy: calc('andilYoy'),
+      minSerial: minS,
+      maxSerial: maxS,
+      startKey: toPeriodKey(minY, minM),
+      endKey: toPeriodKey(maxY, maxM),
+      startUpper: `${FULL_MONTHS_UPPER_ID[minM - 1]} ${minY}`,
+      endUpper: `${FULL_MONTHS_UPPER_ID[maxM - 1]} ${maxY}`,
+      startFull: formatFullBulanTahun(minY, minM),
+      endFull: formatFullBulanTahun(maxY, maxM),
     };
-  }, [seriesPoints]);
+  }, [
+    localStartKey,
+    localEndKey,
+    onCustomRangeChange,
+    startSerial,
+    endSerial,
+    oldest,
+    newest,
+    filter.tahun,
+    filter.bulan,
+  ]);
+
+  const handleChangePeriodBounds = (nextStartKey: string, nextEndKey: string) => {
+    if (onCustomRangeChange) {
+      onCustomRangeChange(nextStartKey, nextEndKey);
+    } else {
+      setLocalStartKey(nextStartKey);
+      setLocalEndKey(nextEndKey);
+    }
+  };
+
+  // Fetch commodity series for activeRegion and build continuous month slots
+  const timelineSlots: TimelineSlot[] = useMemo(() => {
+    if (!effectiveCommodity) return [];
+    const rawRows = getCustomCommodityTimeSeries(records, activeRegion, [
+      effectiveCommodity.kodeKomoditas,
+    ]);
+    const rowByKey = new Map<string, (typeof rawRows)[number]>();
+    for (const r of rawRows) {
+      rowByKey.set(toPeriodKey(r.tahun, r.bulan), r);
+    }
+
+    const slots: TimelineSlot[] = [];
+    const spanMonths = activeRange.maxSerial - activeRange.minSerial + 1;
+    // Safety cap at 120 months (10 years)
+    const safeMax = activeRange.minSerial + Math.min(spanMonths, 120) - 1;
+
+    for (let s = activeRange.minSerial; s <= safeMax; s++) {
+      const y = Math.floor(s / 12);
+      const m = (s % 12) + 1;
+      const key = toPeriodKey(y, m);
+      const rec = rowByKey.get(key);
+      slots.push({
+        tahun: y,
+        bulan: m,
+        serial: s,
+        key,
+        shortMonth: SHORT_MONTHS_ID[m - 1] ?? String(m),
+        fullLabel: formatFullBulanTahun(y, m),
+        ihk: rec ? rec.ihk : null,
+        infMom: rec ? rec.infMom : null,
+        andilMom: rec ? rec.andilMom : null,
+        infYoy: rec ? rec.infYoy : null,
+        andilYoy: rec ? rec.andilYoy : null,
+      });
+    }
+    return slots;
+  }, [records, activeRegion, effectiveCommodity, activeRange.minSerial, activeRange.maxSerial]);
+
+  // Group slots by year for the bottom X-axis bracket
+  const yearGroups = useMemo(() => {
+    const groups: Array<{ tahun: number; startIdx: number; count: number }> = [];
+    for (let i = 0; i < timelineSlots.length; i++) {
+      const y = timelineSlots[i].tahun;
+      const prev = groups[groups.length - 1];
+      if (prev && prev.tahun === y) {
+        prev.count++;
+      } else {
+        groups.push({ tahun: y, startIdx: i, count: 1 });
+      }
+    }
+    return groups;
+  }, [timelineSlots]);
+
+  const hasAnyData = useMemo(
+    () =>
+      timelineSlots.some((s) =>
+        metricMode === 'MOM'
+          ? s.andilMom !== null
+          : metricMode === 'YOY'
+          ? s.andilYoy !== null
+          : s.andilMom !== null || s.andilYoy !== null
+      ),
+    [timelineSlots, metricMode]
+  );
+
+  const hoveredSlot = useMemo(
+    () => (hoveredKey ? timelineSlots.find((s) => s.key === hoveredKey) ?? null : null),
+    [timelineSlots, hoveredKey]
+  );
+
+  // Colors matching either reference slide (Green + / Red -) or BPS convention (Rose + / Emerald -)
+  const posColor = paletteMode === 'SLIDE_GREEN' ? '#00a651' : '#e11d48';
+  const negColor = paletteMode === 'SLIDE_GREEN' ? '#ef4444' : '#059669';
+  const badgeColor = paletteMode === 'SLIDE_GREEN' ? '#00a651' : '#0f172a';
+  const headerTitleColor = paletteMode === 'SLIDE_GREEN' ? '#f59e0b' : '#0f172a';
+
+  // SVG Layout geometry
+  const panels: Array<{ key: 'MOM' | 'YOY'; title: string }> =
+    metricMode === 'BOTH'
+      ? [
+          { key: 'MOM', title: 'ANDIL INFLASI MtM' },
+          { key: 'YOY', title: 'ANDIL INFLASI YoY' },
+        ]
+      : metricMode === 'MOM'
+      ? [{ key: 'MOM', title: 'ANDIL INFLASI MtM' }]
+      : [{ key: 'YOY', title: 'ANDIL INFLASI YoY' }];
+
+  const count = Math.max(timelineSlots.length, 1);
+  const slotWidth = count <= 14 ? 46 : count <= 24 ? 36 : count <= 38 ? 29 : 24;
+  const barWidth = Math.max(12, Math.round(slotWidth * 0.62));
+  const padLeft = 28;
+  const padRight = 28;
+  const minChartWidth = 860;
+  const plotW = Math.max(count * slotWidth, minChartWidth - padLeft - padRight);
+  const actualSlotW = plotW / count;
+  const actualBarW = Math.min(26, Math.max(11, Math.round(actualSlotW * 0.62)));
+  const svgW = padLeft + plotW + padRight;
+
+  const headerH = 98;
+  const panelGap = 28;
+  const singlePanelChartH = panels.length === 2 ? 230 : 285;
+  const xAxisH = 74; // rotated months + year bracket
+  const singlePanelTotalH =
+    (panels.length === 2 ? 24 : 0) + singlePanelChartH + xAxisH;
+  const svgH = headerH + panels.length * singlePanelTotalH + (panels.length - 1) * panelGap + 12;
+
+  const metricTitleLabel =
+    metricMode === 'MOM'
+      ? 'ANDIL INFLASI MtM'
+      : metricMode === 'YOY'
+      ? 'ANDIL INFLASI YoY'
+      : 'ANDIL INFLASI MtM & YoY';
+
+  const commodityDisplayName = effectiveCommodity?.namaKomoditas ?? 'Pilih Komoditas';
+  const pillWidth = Math.min(Math.max(commodityDisplayName.length * 10 + 48, 180), 420);
 
   const handleExportExcel = () => {
-    if (!selectedCommodity || seriesPoints.length === 0) return;
-    const safeName = selectedCommodity.namaKomoditas.replace(/[^a-zA-Z0-9]+/g, '_');
+    if (!effectiveCommodity) return;
     exportTableToXlsx({
-      fileName: `Series_Andil_${safeName}_${selectedKalbarRegion}.xlsx`,
-      sheetName: 'Series_Andil_Komoditas',
-      title: `SERIES ANDIL INFLASI KOMODITAS: ${selectedCommodity.namaKomoditas.toUpperCase()} — ${activeRegionName}`,
-      subtitle: `Periode: ${startFullLabel} – ${endFullLabel} (${seriesPoints.length} bulan)`,
+      fileName: `Series_Andil_${effectiveCommodity.kodeKomoditas}_${activeRegion}_${activeRange.startKey}_${activeRange.endKey}.xlsx`,
+      sheetName: 'Series_Andil',
+      title: `SERIES ANDIL INFLASI MtM & YoY — ${commodityDisplayName.toUpperCase()} (${activeRegionName})`,
+      subtitle: `Periode: ${activeRange.startFull} – ${activeRange.endFull}`,
       headers: [
         'Periode',
         'Tahun',
@@ -241,322 +352,42 @@ export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProp
         'Inflasi YoY (%)',
         'Andil YoY',
       ],
-      rows: seriesPoints.map((p) => [
-        p.periodLabel,
-        p.tahun,
-        BULAN_OPTIONS.find((b) => b.value === p.bulan)?.label ?? p.bulan,
-        p.kodeKomoditas,
-        p.namaKomoditas,
-        Number(p.ihk.toFixed(2)),
-        Number(p.infMom.toFixed(2)),
-        Number(p.andilMom.toFixed(4)),
-        Number(p.infYoy.toFixed(2)),
-        Number(p.andilYoy.toFixed(4)),
+      rows: timelineSlots.map((s) => [
+        s.fullLabel,
+        s.tahun,
+        s.shortMonth,
+        effectiveCommodity.kodeKomoditas,
+        commodityDisplayName,
+        s.ihk !== null ? Number(s.ihk.toFixed(2)) : null,
+        s.infMom !== null ? Number(s.infMom.toFixed(2)) : null,
+        s.andilMom !== null ? Number(s.andilMom.toFixed(4)) : null,
+        s.infYoy !== null ? Number(s.infYoy.toFixed(2)) : null,
+        s.andilYoy !== null ? Number(s.andilYoy.toFixed(4)) : null,
       ]),
     });
   };
 
-  const handleDownloadPng = async (target: 'MOM' | 'YOY') => {
-    if (!selectedCommodity) return;
-    const safeName = selectedCommodity.namaKomoditas.replace(/[^a-zA-Z0-9]+/g, '_');
-    const svgEl = target === 'MOM' ? momSvgRef.current : yoySvgRef.current;
-    await downloadSvgChartAsPng({
-      svgElement: svgEl,
-      fileName: `Grafik_Andil_${target}_${safeName}_${selectedKalbarRegion}.png`,
-      title: `Andil ${target === 'MOM' ? 'MtM' : 'YoY'} ${selectedCommodity.namaKomoditas}`,
+  const handleDownloadPng = () => {
+    if (!effectiveCommodity) return;
+    downloadSvgChartAsPng({
+      svgElement: svgRef.current,
+      fileName: `Series_Andil_${metricMode}_${effectiveCommodity.kodeKomoditas}_${activeRegion}_${activeRange.startKey}_${activeRange.endKey}.png`,
+      title: `${metricTitleLabel} ${commodityDisplayName}`,
+      subtitle: `${activeRegionName} · ${activeRange.startFull} – ${activeRange.endFull}`,
       omitHeader: true,
     });
   };
 
-  const renderSeriesSvg = (
-    target: 'MOM' | 'YOY',
-    svgRef: React.RefObject<SVGSVGElement | null>
-  ) => {
-    const n = seriesPoints.length;
-    if (n === 0 || !selectedCommodity) return null;
-
-    const stepX = n <= 12 ? 54 : n <= 24 ? 36 : n <= 38 ? 27 : 22;
-    const barW = Math.max(11, Math.min(28, Math.round(stepX * 0.56)));
-    const padL = 26;
-    const padR = 26;
-    const plotW = Math.max(760, n * stepX);
-    const actualStepX = plotW / n;
-    const W = padL + plotW + padR;
-
-    const values = seriesPoints.map((p) => (target === 'MOM' ? p.andilMom : p.andilYoy));
-    const maxPos = Math.max(0.0005, ...values.map((v) => (v > 0 ? v : 0)));
-    const maxNeg = Math.max(0, ...values.map((v) => (v < 0 ? -v : 0)));
-    const hasNeg = maxNeg > 0.00001;
-
-    const headerTopY = 24;
-    const pillY = 44;
-    const labelReserveTop = 58;
-    const plotTop = pillY + 46 + labelReserveTop; // 148
-    const plotH = 195;
-    const plotBottom = plotTop + plotH; // 343
-    const labelReserveBottom = hasNeg ? 54 : 12;
-    const axisTop = plotBottom + labelReserveBottom;
-    const axisHeight = 62;
-    const H = axisTop + axisHeight + 12;
-
-    const totalSpan = maxPos + maxNeg;
-    const posRatio = totalSpan > 0 ? maxPos / totalSpan : 1;
-    // Keep at least 26% height for positive and 18% when negative exists so labels stay balanced
-    const clampedPosRatio = hasNeg ? Math.min(0.82, Math.max(0.28, posRatio)) : 1;
-    const posPx = plotH * clampedPosRatio;
-    const negPx = plotH - posPx;
-    const yZero = plotTop + posPx;
-
-    const scalePos = maxPos > 0 ? posPx / maxPos : 1;
-    const scaleNeg = maxNeg > 0 ? negPx / maxNeg : 1;
-
-    // Group consecutive points by year for bottom two-level bracket axis
-    const yearGroups: Array<{ tahun: number; startIdx: number; endIdx: number }> = [];
-    for (let i = 0; i < seriesPoints.length; i++) {
-      const y = seriesPoints[i].tahun;
-      const prev = yearGroups[yearGroups.length - 1];
-      if (!prev || prev.tahun !== y) {
-        yearGroups.push({ tahun: y, startIdx: i, endIdx: i });
-      } else {
-        prev.endIdx = i;
-      }
-    }
-
-    const commName = selectedCommodity.namaKomoditas;
-    const pillTextW = Math.max(150, commName.length * 8.6 + 34);
-    const circleCx = padL + 26;
-    const circleCy = pillY + 21;
-    const pillX = circleCx - 6;
-    const pillW = pillTextW + 34;
-
-    const titleText = `ANDIL INFLASI ${
-      target === 'MOM' ? 'MTM' : 'YOY'
-    } SELAMA ${startFullLabel.toUpperCase()} - ${endFullLabel.toUpperCase()}`;
-
-    return (
-      <svg
-        ref={svgRef}
-        viewBox={`0 0 ${W} ${H}`}
-        className="w-full h-auto"
-        style={{ minWidth: `${Math.min(W, 860)}px` }}
-      >
-        <rect x="0" y="0" width={W} height={H} fill="#ffffff" />
-
-        {/* Presentation Orange Title */}
-        <text
-          x={padL}
-          y={headerTopY}
-          textAnchor="start"
-          fontSize="16"
-          fontWeight="800"
-          fill="#f59e0b"
-          letterSpacing="0.02em"
-          fontFamily="Plus Jakarta Sans, -apple-system, BlinkMacSystemFont, sans-serif"
-        >
-          {titleText}
-        </text>
-
-        {/* Commodity Badge Pill (Yellow circle icon + Green rounded capsule) */}
-        <rect
-          x={pillX}
-          y={pillY + 4}
-          width={pillW}
-          height={34}
-          rx="17"
-          fill={pillBgColor}
-        />
-        <circle
-          cx={circleCx}
-          cy={circleCy}
-          r="22"
-          fill="#fde047"
-          stroke="#facc15"
-          strokeWidth="2"
-        />
-        {/* Clean crisp commodity bar-trend icon inside yellow circle */}
-        <g transform={`translate(${circleCx - 10}, ${circleCy - 10})`}>
-          <rect x="2" y="10" width="4" height="8" rx="1" fill="#0f172a" />
-          <rect x="8" y="6" width="4" height="12" rx="1" fill="#0f172a" />
-          <rect x="14" y="2" width="4" height="16" rx="1" fill="#0f172a" />
-        </g>
-        <text
-          x={circleCx + 30}
-          y={pillY + 26}
-          textAnchor="start"
-          fontSize="14.5"
-          fontWeight="800"
-          fill="#ffffff"
-          fontFamily="Plus Jakarta Sans, -apple-system, BlinkMacSystemFont, sans-serif"
-        >
-          {commName}
-        </text>
-        <text
-          x={pillX + pillW + 14}
-          y={pillY + 25}
-          textAnchor="start"
-          fontSize="11.5"
-          fontWeight="600"
-          fill="#64748b"
-          fontFamily="Plus Jakarta Sans, -apple-system, BlinkMacSystemFont, sans-serif"
-        >
-          {activeRegionName} · {n} bulan
-        </text>
-
-        {/* Subtle zero baseline */}
-        <line
-          x1={padL}
-          y1={yZero}
-          x2={padL + plotW}
-          y2={yZero}
-          stroke="#e2e8f0"
-          strokeWidth="1"
-        />
-
-        {/* Bars & Rotated 4-decimal Labels */}
-        {seriesPoints.map((pt, i) => {
-          const val = target === 'MOM' ? pt.andilMom : pt.andilYoy;
-          const cx = padL + (i + 0.5) * actualStepX;
-          const bx = cx - barW / 2;
-          const isPositive = val >= 0;
-          const rawH = isPositive ? val * scalePos : Math.abs(val) * scaleNeg;
-          const barH = Math.abs(val) < 1e-6 ? 1.5 : Math.max(2.5, rawH);
-          const by = isPositive ? yZero - barH : yZero;
-          const fill = isPositive ? posBarColor : negBarColor;
-          const isHovered = hoveredKey === pt.key;
-          const formatted = formatDotAndil(val);
-
-          const labelX = cx;
-          const labelY = isPositive ? by - 6 : by + barH + 6;
-
-          return (
-            <g
-              key={`${target}-${pt.key}`}
-              onMouseEnter={() => setHoveredKey(pt.key)}
-              onMouseLeave={() => setHoveredKey((prev) => (prev === pt.key ? null : prev))}
-              style={{ cursor: 'pointer' }}
-            >
-              {/* Invisible full-height hover column */}
-              <rect
-                x={padL + i * actualStepX}
-                y={plotTop - labelReserveTop}
-                width={actualStepX}
-                height={plotH + labelReserveTop + labelReserveBottom}
-                fill={isHovered ? '#f1f5f9' : 'transparent'}
-                opacity={isHovered ? 0.65 : 1}
-              />
-
-              {/* Bar */}
-              <rect
-                x={bx}
-                y={by}
-                width={barW}
-                height={barH}
-                fill={fill}
-                rx="1"
-                opacity={hoveredKey && !isHovered ? 0.78 : 1}
-              />
-
-              {/* Rotated -90 deg value label */}
-              <text
-                x={labelX}
-                y={labelY}
-                textAnchor={isPositive ? 'start' : 'end'}
-                dominantBaseline="central"
-                transform={`rotate(-90 ${labelX} ${labelY})`}
-                fontSize="10.5"
-                fontWeight={isHovered ? '700' : '600'}
-                fill="#1e293b"
-                fontFamily="JetBrains Mono, ui-monospace, monospace"
-              >
-                {formatted}
-              </text>
-            </g>
-          );
-        })}
-
-        {/* Two-Level Category Axis (Months + Grouped Year Brackets) */}
-        <line
-          x1={padL}
-          y1={axisTop}
-          x2={padL + plotW}
-          y2={axisTop}
-          stroke="#cbd5e1"
-          strokeWidth="1"
-        />
-
-        {seriesPoints.map((pt, i) => {
-          const cx = padL + (i + 0.5) * actualStepX;
-          const isHovered = hoveredKey === pt.key;
-          return (
-            <text
-              key={`m-${pt.key}`}
-              x={cx}
-              y={axisTop + 19}
-              textAnchor="middle"
-              dominantBaseline="central"
-              transform={`rotate(-90 ${cx} ${axisTop + 19})`}
-              fontSize="10.5"
-              fontWeight={isHovered ? '700' : '500'}
-              fill={isHovered ? '#0f172a' : '#475569'}
-              fontFamily="Plus Jakarta Sans, -apple-system, BlinkMacSystemFont, sans-serif"
-            >
-              {pt.shortMonth}
-            </text>
-          );
-        })}
-
-        {/* Year Group Brackets */}
-        {yearGroups.map((grp) => {
-          const xStart = padL + grp.startIdx * actualStepX;
-          const xEnd = padL + (grp.endIdx + 1) * actualStepX;
-          const xMid = (xStart + xEnd) / 2;
-          return (
-            <g key={`yg-${grp.tahun}`}>
-              <line
-                x1={xStart}
-                y1={axisTop}
-                x2={xStart}
-                y2={axisTop + axisHeight - 4}
-                stroke="#cbd5e1"
-                strokeWidth="1"
-              />
-              <text
-                x={xMid}
-                y={axisTop + 48}
-                textAnchor="middle"
-                fontSize="11"
-                fontWeight="700"
-                fill="#334155"
-                fontFamily="Plus Jakarta Sans, -apple-system, BlinkMacSystemFont, sans-serif"
-              >
-                {grp.tahun}
-              </text>
-            </g>
-          );
-        })}
-        {/* Rightmost closing bracket line */}
-        <line
-          x1={padL + plotW}
-          y1={axisTop}
-          x2={padL + plotW}
-          y2={axisTop + axisHeight - 4}
-          stroke="#cbd5e1"
-          strokeWidth="1"
-        />
-      </svg>
-    );
-  };
-
   return (
     <section className="rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden">
-      {/* Card Header + Export Buttons */}
+      {/* Top Action & Control Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
         <div>
           <h3 className="text-sm font-bold text-slate-900">
-            Series Andil Inflasi Komoditas (MtM &amp; YoY) — {activeRegionName}
+            Series Andil Inflasi Komoditas ({metricMode === 'MOM' ? 'MtM' : metricMode === 'YOY' ? 'YoY' : 'MtM & YoY'}) — {activeRegionName}
           </h3>
           <p className="text-xs text-slate-500">
-            Pilih komoditas, indikator (MtM / YoY), dan rentang periode kustom untuk grafik siap paparan.
+            Visualisasi deret waktu andil komoditas per bulan lintas tahun ({activeRange.startFull} – {activeRange.endFull})
           </p>
         </div>
 
@@ -564,109 +395,81 @@ export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProp
           <button
             type="button"
             onClick={handleExportExcel}
-            disabled={seriesPoints.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            disabled={!hasAnyData}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
           >
             <Download className="h-3.5 w-3.5" />
             <span>Export Excel (.xlsx)</span>
           </button>
-
-          {metricMode !== 'YOY' && (
-            <button
-              type="button"
-              onClick={() => void handleDownloadPng('MOM')}
-              disabled={seriesPoints.length === 0}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
-            >
-              <ImageDown className="h-3.5 w-3.5" />
-              <span>{metricMode === 'BOTH' ? 'PNG MtM' : 'Download PNG'}</span>
-            </button>
-          )}
-          {metricMode !== 'MOM' && (
-            <button
-              type="button"
-              onClick={() => void handleDownloadPng('YOY')}
-              disabled={seriesPoints.length === 0}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
-            >
-              <ImageDown className="h-3.5 w-3.5" />
-              <span>{metricMode === 'BOTH' ? 'PNG YoY' : 'Download PNG'}</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={handleDownloadPng}
+            disabled={!hasAnyData}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
+          >
+            <ImageDown className="h-3.5 w-3.5" />
+            <span>Download PNG</span>
+          </button>
         </div>
       </div>
 
-      {/* Controls Strip: Commodity Picker + Metric Switch + Color Switch + Period Customizer */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/70 px-5 py-3">
+      {/* Interactive Filter Toolbar: Commodity Picker + Metric Toggle + Period Range + Palette */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/70 px-5 py-2.5">
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* Searchable Commodity Dropdown */}
+          {/* Searchable Commodity Picker */}
           <div className="relative" ref={pickerRef}>
             <button
               type="button"
               onClick={() => setPickerOpen((o) => !o)}
-              className="h-8 inline-flex items-center justify-between gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-900 hover:bg-slate-50 min-w-[230px] max-w-[320px]"
+              className="inline-flex items-center justify-between gap-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-900 hover:border-slate-400 min-w-[230px] max-w-[320px]"
             >
-              <span className="truncate">
-                {selectedCommodity
-                  ? selectedCommodity.namaKomoditas
-                  : 'Pilih Komoditas...'}
-              </span>
-              <ChevronDown
-                className={`h-3.5 w-3.5 shrink-0 text-slate-500 transition-transform ${
-                  pickerOpen ? 'rotate-180' : ''
-                }`}
-              />
+              <span className="truncate">{commodityDisplayName}</span>
+              <ChevronDown className="h-3.5 w-3.5 text-slate-500 shrink-0" />
             </button>
 
             {pickerOpen && (
-              <div className="absolute left-0 top-full z-30 mt-1.5 w-[min(92vw,360px)] rounded-lg border border-slate-200 bg-white shadow-xl">
-                <div className="border-b border-slate-200 bg-slate-50 p-2 rounded-t-lg">
+              <div className="absolute left-0 top-full mt-1.5 z-40 w-80 rounded-xl border border-slate-200 bg-white shadow-lg overflow-hidden">
+                <div className="p-2 border-b border-slate-100">
                   <div className="relative">
-                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                    <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
+                      autoFocus
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Cari komoditas (misal: minyak goreng, beras)..."
-                      autoFocus
-                      className="h-8 w-full rounded-md border border-slate-300 bg-white pl-8 pr-7 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+                      placeholder="Cari nama atau kode komoditas..."
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
                     />
-                    {searchQuery && (
-                      <button
-                        type="button"
-                        onClick={() => setSearchQuery('')}
-                        aria-label="Hapus pencarian"
-                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    )}
                   </div>
                 </div>
                 <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
                   {filteredCatalog.length === 0 ? (
-                    <div className="py-5 text-center text-xs text-slate-500">
-                      Komoditas tidak ditemukan.
+                    <div className="px-3 py-4 text-center text-xs text-slate-400">
+                      Komoditas tidak ditemukan
                     </div>
                   ) : (
-                    filteredCatalog.slice(0, 80).map((item) => {
-                      const active = item.kodeKomoditas === selectedCommodity?.kodeKomoditas;
+                    filteredCatalog.map((c) => {
+                      const isSel = c.kodeKomoditas === effectiveCommodity?.kodeKomoditas;
                       return (
                         <button
-                          key={`pick-${item.kodeKomoditas}`}
+                          key={c.kodeKomoditas}
                           type="button"
                           onClick={() => {
-                            setSelectedCode(item.kodeKomoditas);
+                            setSelectedCode(c.kodeKomoditas);
                             setPickerOpen(false);
+                            setSearchQuery('');
                           }}
-                          className={`w-full px-3 py-2 text-left text-xs transition-colors flex items-center justify-between gap-2 ${
-                            active ? 'bg-sky-50 font-bold text-sky-900' : 'hover:bg-slate-50 text-slate-800'
+                          className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 hover:bg-slate-50 ${
+                            isSel ? 'bg-sky-50/80 font-bold text-slate-900' : 'text-slate-700'
                           }`}
                         >
-                          <span className="truncate">{item.namaKomoditas}</span>
-                          <span className="font-mono text-[10.5px] text-slate-400 shrink-0">
-                            {item.kodeKomoditas}
-                          </span>
+                          <div className="min-w-0">
+                            <div className="truncate">{c.namaKomoditas}</div>
+                            <div className="text-[10px] font-mono text-slate-400">
+                              {c.kodeKomoditas}
+                            </div>
+                          </div>
+                          {isSel && <Check className="h-3.5 w-3.5 text-sky-600 shrink-0" />}
                         </button>
                       );
                     })
@@ -676,107 +479,89 @@ export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProp
             )}
           </div>
 
-          {/* Metric Toggle: MtM | YoY | Keduanya */}
-          <div className="inline-flex rounded-lg bg-slate-200/70 p-0.5">
+          {/* Metric Toggle: MtM / YoY / Keduanya */}
+          <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5">
             {(
               [
                 { id: 'MOM', label: 'Andil MtM' },
                 { id: 'YOY', label: 'Andil YoY' },
                 { id: 'BOTH', label: 'MtM & YoY' },
               ] as const
-            ).map((opt) => (
+            ).map((m) => (
               <button
-                key={opt.id}
+                key={m.id}
                 type="button"
-                onClick={() => setMetricMode(opt.id)}
+                onClick={() => setMetricMode(m.id)}
                 className={`rounded-md px-2.5 py-1 text-xs font-bold transition-colors whitespace-nowrap ${
-                  metricMode === opt.id
-                    ? 'bg-white text-slate-900 shadow-xs'
+                  metricMode === m.id
+                    ? 'bg-slate-900 text-white'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {opt.label}
+                {m.label}
               </button>
             ))}
           </div>
 
-          {/* Color Toggle: Slide (Hijau+/Merah-) vs BPS (Merah+/Hijau-) */}
-          <button
-            type="button"
-            onClick={() => setColorScheme((c) => (c === 'SLIDE' ? 'BPS' : 'SLIDE'))}
-            title="Ubah skema warna batang positif/negatif"
-            className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-          >
-            <span
-              className="h-2 w-2 rounded-full"
-              style={{ backgroundColor: posBarColor }}
-            />
-            <span>+</span>
-            <span
-              className="h-2 w-2 rounded-full"
-              style={{ backgroundColor: negBarColor }}
-            />
-            <span>-</span>
-            <span className="text-slate-500">
-              ({colorScheme === 'SLIDE' ? 'Paparan' : 'BPS'})
-            </span>
-          </button>
+          {/* Color Scheme Toggle */}
+          <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5">
+            <button
+              type="button"
+              onClick={() => setPaletteMode('SLIDE_GREEN')}
+              title="Warna seperti slide paparan: Hijau (+), Merah (-)"
+              className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                paletteMode === 'SLIDE_GREEN'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Hijau (+) / Merah (-)
+            </button>
+            <button
+              type="button"
+              onClick={() => setPaletteMode('BPS_ROSE')}
+              title="Konvensi BPS: Merah inflasi (+), Hijau deflasi (-)"
+              className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                paletteMode === 'BPS_ROSE'
+                  ? 'bg-rose-600 text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Merah (+) / Hijau (-)
+            </button>
+          </div>
         </div>
 
-        {/* Inline Period Range Customizer (synced with Rentang Analisis) */}
+        {/* Direct Custom Period Controls inside the Chart */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-lg bg-slate-200/70 p-0.5">
-            {(
-              [
-                { id: 'ALL', label: 'Semua' },
-                { id: 'LAST_12', label: '12 Bln' },
-                { id: 'ACTIVE_YEAR', label: `${activeYear}` },
-              ] as const
-            ).map((p) => (
-              <button
-                key={`cs-p-${p.id}`}
-                type="button"
-                onClick={() => onApplyPresetRange(p.id)}
-                className={`rounded-md px-2 py-1 text-[11px] font-semibold whitespace-nowrap ${
-                  rangeMode === p.id
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
-
+          <span className="text-[11px] font-semibold text-slate-500">Periode:</span>
           <select
-            aria-label="Dari Periode Series"
-            value={startKey}
-            onChange={(e) => onChangeCustomStart(e.target.value)}
-            className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-800 focus:border-slate-900 focus:outline-none"
+            aria-label="Periode Awal Series Komoditas"
+            value={activeRange.startKey}
+            onChange={(e) => handleChangePeriodBounds(e.target.value, activeRange.endKey)}
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none"
           >
             {chronologicalPeriods.map((p) => {
               const k = toPeriodKey(p.tahun, p.bulan);
               return (
-                <option key={`cs-s-${k}`} value={k}>
-                  {formatShortBulanTahun(p.tahun, p.bulan)}
+                <option key={`cs-start-${k}`} value={k}>
+                  {formatFullBulanTahun(p.tahun, p.bulan)}
                 </option>
               );
             })}
           </select>
-
           <span className="text-xs text-slate-400">–</span>
-
           <select
-            aria-label="Sampai Periode Series"
-            value={endKey}
-            onChange={(e) => onChangeCustomEnd(e.target.value)}
-            className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-800 focus:border-slate-900 focus:outline-none"
+            aria-label="Periode Akhir Series Komoditas"
+            value={activeRange.endKey}
+            onChange={(e) => handleChangePeriodBounds(activeRange.startKey, e.target.value)}
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none"
           >
             {chronologicalPeriods.map((p) => {
               const k = toPeriodKey(p.tahun, p.bulan);
               return (
-                <option key={`cs-e-${k}`} value={k}>
-                  {formatShortBulanTahun(p.tahun, p.bulan)}
+                <option key={`cs-end-${k}`} value={k}>
+                  {formatFullBulanTahun(p.tahun, p.bulan)}
                 </option>
               );
             })}
@@ -784,89 +569,378 @@ export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProp
         </div>
       </div>
 
-      {/* SVG Canvas Body */}
-      <div className="p-5 space-y-6">
-        {seriesPoints.length === 0 ? (
+      {/* Main SVG Chart Canvas */}
+      <div className="p-5">
+        {!effectiveCommodity || timelineSlots.length === 0 || !hasAnyData ? (
           <div className="py-14 text-center text-xs text-slate-500">
-            Belum ada data series untuk komoditas dan rentang periode yang dipilih.
+            Data series untuk komoditas <strong>{commodityDisplayName}</strong> belum tersedia pada rentang periode dan wilayah ini.
           </div>
         ) : (
-          <>
-            {metricMode !== 'YOY' && (
-              <div className="overflow-x-auto pb-1">
-                {renderSeriesSvg('MOM', momSvgRef)}
-              </div>
-            )}
+          <div className="relative overflow-x-auto pb-2">
+            {/* Floating Hover Detail Bar */}
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 border border-slate-200/80 px-3 py-1.5 text-xs min-h-[34px]">
+              {hoveredSlot ? (
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+                  <span className="font-bold text-slate-900">{hoveredSlot.fullLabel}</span>
+                  <span className="text-slate-600">
+                    IHK:{' '}
+                    <strong className="font-mono text-slate-900">
+                      {hoveredSlot.ihk !== null ? formatIndex(hoveredSlot.ihk, 2) : '—'}
+                    </strong>
+                  </span>
+                  <span className="text-slate-600">
+                    MtM:{' '}
+                    <strong className="font-mono text-slate-900">
+                      {hoveredSlot.infMom !== null ? formatSignedPct(hoveredSlot.infMom, 2) : '—'}
+                    </strong>{' '}
+                    (Andil:{' '}
+                    <strong
+                      className={`font-mono ${
+                        (hoveredSlot.andilMom ?? 0) > 0
+                          ? paletteMode === 'SLIDE_GREEN'
+                            ? 'text-emerald-600'
+                            : 'text-rose-600'
+                          : (hoveredSlot.andilMom ?? 0) < 0
+                          ? paletteMode === 'SLIDE_GREEN'
+                            ? 'text-rose-600'
+                            : 'text-emerald-600'
+                          : 'text-slate-700'
+                      }`}
+                    >
+                      {hoveredSlot.andilMom !== null ? formatAndil(hoveredSlot.andilMom, 4) : '—'}
+                    </strong>
+                    )
+                  </span>
+                  <span className="text-slate-600">
+                    YoY:{' '}
+                    <strong className="font-mono text-slate-900">
+                      {hoveredSlot.infYoy !== null ? formatSignedPct(hoveredSlot.infYoy, 2) : '—'}
+                    </strong>{' '}
+                    (Andil:{' '}
+                    <strong
+                      className={`font-mono ${
+                        (hoveredSlot.andilYoy ?? 0) > 0
+                          ? paletteMode === 'SLIDE_GREEN'
+                            ? 'text-emerald-600'
+                            : 'text-rose-600'
+                          : (hoveredSlot.andilYoy ?? 0) < 0
+                          ? paletteMode === 'SLIDE_GREEN'
+                            ? 'text-rose-600'
+                            : 'text-emerald-600'
+                          : 'text-slate-700'
+                      }`}
+                    >
+                      {hoveredSlot.andilYoy !== null ? formatAndil(hoveredSlot.andilYoy, 4) : '—'}
+                    </strong>
+                    )
+                  </span>
+                </div>
+              ) : (
+                <span className="text-slate-500">
+                  Arahkan kursor ke batang grafik untuk melihat rincian IHK, Inflasi, dan Andil MtM/YoY ·{' '}
+                  <strong>{timelineSlots.length} bulan</strong> ({activeRange.startFull} – {activeRange.endFull})
+                </span>
+              )}
+            </div>
 
-            {metricMode === 'BOTH' && <div className="border-t border-slate-200 pt-4" />}
+            <svg
+              ref={svgRef}
+              viewBox={`0 0 ${svgW} ${svgH}`}
+              width={svgW}
+              height={svgH}
+              className="mx-auto block bg-white select-none"
+              style={{ maxWidth: '100%', height: 'auto' }}
+            >
+              {/* Slide-ready Header inside SVG */}
+              <text
+                x={padLeft}
+                y={26}
+                fill={headerTitleColor}
+                fontSize={17}
+                fontWeight={800}
+                fontFamily='"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif'
+                letterSpacing="0.02em"
+              >
+                {`${metricTitleLabel} SELAMA ${activeRange.startUpper} - ${activeRange.endUpper}`}
+              </text>
 
-            {metricMode !== 'MOM' && (
-              <div className="overflow-x-auto pb-1">
-                {renderSeriesSvg('YOY', yoySvgRef)}
-              </div>
-            )}
-          </>
+              {/* Commodity Pill Badge + Region Subtitle */}
+              <g transform={`translate(${padLeft}, 42)`}>
+                <rect
+                  x={0}
+                  y={0}
+                  width={pillWidth}
+                  height={34}
+                  rx={17}
+                  ry={17}
+                  fill={badgeColor}
+                />
+                <circle cx={19} cy={17} r={11} fill="#facc15" />
+                <text
+                  x={19}
+                  y={21}
+                  textAnchor="middle"
+                  fill="#0f172a"
+                  fontSize={11}
+                  fontWeight={800}
+                  fontFamily='"Plus Jakarta Sans", sans-serif'
+                >
+                  ●
+                </text>
+                <text
+                  x={40}
+                  y={22}
+                  fill="#ffffff"
+                  fontSize={13.5}
+                  fontWeight={700}
+                  fontFamily='"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif'
+                >
+                  {commodityDisplayName}
+                </text>
+
+                <text
+                  x={pillWidth + 16}
+                  y={21}
+                  fill="#64748b"
+                  fontSize={11.5}
+                  fontWeight={600}
+                  fontFamily='"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif'
+                >
+                  {`${activeRegionName} · ${effectiveCommodity.kodeKomoditas}`}
+                </text>
+              </g>
+
+              {/* Render 1 or 2 Bar Chart Panels (MtM / YoY) */}
+              {panels.map((panel, pIdx) => {
+                const panelTop = headerH + pIdx * (singlePanelTotalH + panelGap);
+                const panelTitleOffset = panels.length === 2 ? 22 : 0;
+                const chartTop = panelTop + panelTitleOffset;
+
+                const values = timelineSlots.map((s) =>
+                  panel.key === 'MOM' ? s.andilMom : s.andilYoy
+                );
+                const numericVals = values.filter((v): v is number => v !== null);
+                const maxPos = Math.max(0, ...numericVals);
+                const minNeg = Math.min(0, ...numericVals);
+
+                const topLabelPad = maxPos > 0 ? 52 : 16;
+                const bottomLabelPad = minNeg < 0 ? 56 : 16;
+                const availBarSpace = Math.max(
+                  60,
+                  singlePanelChartH - topLabelPad - bottomLabelPad
+                );
+
+                const totalSpan = maxPos - minNeg || 0.01;
+                const posHeight =
+                  maxPos > 0 ? Math.max(24, (maxPos / totalSpan) * availBarSpace) : 0;
+                const negHeight =
+                  minNeg < 0 ? Math.max(24, (Math.abs(minNeg) / totalSpan) * availBarSpace) : 0;
+
+                // Ensure posHeight + negHeight fits inside availBarSpace
+                const scaleFactor =
+                  posHeight + negHeight > availBarSpace
+                    ? availBarSpace / (posHeight + negHeight)
+                    : 1;
+                const finalPosH = posHeight * scaleFactor;
+                const finalNegH = negHeight * scaleFactor;
+
+                const zeroY = chartTop + topLabelPad + finalPosH;
+                const axisBottomY = chartTop + singlePanelChartH;
+
+                return (
+                  <g key={panel.key}>
+                    {panels.length === 2 && (
+                      <text
+                        x={padLeft}
+                        y={panelTop + 14}
+                        fill="#0f172a"
+                        fontSize={12.5}
+                        fontWeight={800}
+                        fontFamily='"Plus Jakarta Sans", sans-serif'
+                      >
+                        {panel.title}
+                      </text>
+                    )}
+
+                    {/* Subtle Zero Baseline */}
+                    <line
+                      x1={padLeft}
+                      y1={zeroY}
+                      x2={padLeft + plotW}
+                      y2={zeroY}
+                      stroke="#e2e8f0"
+                      strokeWidth={1}
+                    />
+
+                    {/* Bars & Rotated 4-Decimal Value Labels */}
+                    {timelineSlots.map((slot, idx) => {
+                      const val = panel.key === 'MOM' ? slot.andilMom : slot.andilYoy;
+                      const cx = padLeft + idx * actualSlotW + actualSlotW / 2;
+                      const bx = cx - actualBarW / 2;
+                      const isHovered = hoveredKey === slot.key;
+
+                      if (val === null) {
+                        return (
+                          <g
+                            key={`${panel.key}-${slot.key}`}
+                            onMouseEnter={() => setHoveredKey(slot.key)}
+                            onMouseLeave={() => setHoveredKey(null)}
+                            style={{ cursor: 'pointer' }}
+                          >
+                            <rect
+                              x={padLeft + idx * actualSlotW}
+                              y={chartTop}
+                              width={actualSlotW}
+                              height={singlePanelChartH + xAxisH}
+                              fill="transparent"
+                            />
+                          </g>
+                        );
+                      }
+
+                      const isPositive = val >= 0;
+                      const barColor = isPositive ? posColor : negColor;
+                      const rawH = isPositive
+                        ? maxPos > 0
+                          ? (val / maxPos) * finalPosH
+                          : 0
+                        : minNeg < 0
+                        ? (Math.abs(val) / Math.abs(minNeg)) * finalNegH
+                        : 0;
+                      const barH = Math.abs(val) < 1e-7 ? 1 : Math.max(2, rawH);
+                      const barY = isPositive ? zeroY - barH : zeroY;
+
+                      const labelText = formatDecimal4(val);
+                      const labelX = cx;
+                      const labelY = isPositive ? barY - 6 : barY + barH + 6;
+
+                      return (
+                        <g
+                          key={`${panel.key}-${slot.key}`}
+                          onMouseEnter={() => setHoveredKey(slot.key)}
+                          onMouseLeave={() => setHoveredKey(null)}
+                          style={{ cursor: 'pointer' }}
+                        >
+                          {/* Full-column hover highlight */}
+                          <rect
+                            x={padLeft + idx * actualSlotW}
+                            y={chartTop}
+                            width={actualSlotW}
+                            height={singlePanelChartH + xAxisH}
+                            fill={isHovered ? '#f1f5f9' : 'transparent'}
+                            opacity={isHovered ? 0.65 : 1}
+                          />
+
+                          {/* Bar */}
+                          <rect
+                            x={bx}
+                            y={barY}
+                            width={actualBarW}
+                            height={barH}
+                            fill={barColor}
+                            opacity={isHovered ? 0.85 : 1}
+                            rx={1}
+                          />
+
+                          {/* Rotated -90deg value label */}
+                          <text
+                            x={labelX}
+                            y={labelY}
+                            transform={`rotate(-90 ${labelX} ${labelY})`}
+                            textAnchor={isPositive ? 'start' : 'end'}
+                            dominantBaseline="central"
+                            fill="#0f172a"
+                            fontSize={actualSlotW < 26 ? 9.5 : 10.5}
+                            fontWeight={600}
+                            fontFamily='"Plus Jakarta Sans", -apple-system, sans-serif'
+                          >
+                            {labelText}
+                          </text>
+                        </g>
+                      );
+                    })}
+
+                    {/* Excel-style Two-Level X-Axis (Rotated Months + Grouped Year Brackets) */}
+                    <line
+                      x1={padLeft}
+                      y1={axisBottomY}
+                      x2={padLeft + plotW}
+                      y2={axisBottomY}
+                      stroke="#cbd5e1"
+                      strokeWidth={1.1}
+                    />
+
+                    {/* Vertical Month Labels */}
+                    {timelineSlots.map((slot, idx) => {
+                      const cx = padLeft + idx * actualSlotW + actualSlotW / 2;
+                      const my = axisBottomY + 20;
+                      return (
+                        <text
+                          key={`m-${panel.key}-${slot.key}`}
+                          x={cx}
+                          y={my}
+                          transform={`rotate(-90 ${cx} ${my})`}
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          fill="#334155"
+                          fontSize={10.5}
+                          fontWeight={500}
+                          fontFamily='"Plus Jakarta Sans", sans-serif'
+                        >
+                          {slot.shortMonth}
+                        </text>
+                      );
+                    })}
+
+                    {/* Year Bracket Dividers & Labels */}
+                    {yearGroups.map((yg, gIdx) => {
+                      const gxStart = padLeft + yg.startIdx * actualSlotW;
+                      const gxEnd = padLeft + (yg.startIdx + yg.count) * actualSlotW;
+                      const gCenter = (gxStart + gxEnd) / 2;
+                      return (
+                        <g key={`yg-${panel.key}-${yg.tahun}`}>
+                          {/* Left boundary tick */}
+                          <line
+                            x1={gxStart}
+                            y1={axisBottomY}
+                            x2={gxStart}
+                            y2={axisBottomY + 64}
+                            stroke="#cbd5e1"
+                            strokeWidth={1}
+                          />
+                          {/* Rightmost boundary tick on last year */}
+                          {gIdx === yearGroups.length - 1 && (
+                            <line
+                              x1={gxEnd}
+                              y1={axisBottomY}
+                              x2={gxEnd}
+                              y2={axisBottomY + 64}
+                              stroke="#cbd5e1"
+                              strokeWidth={1}
+                            />
+                          )}
+                          {/* Year label */}
+                          <text
+                            x={gCenter}
+                            y={axisBottomY + 52}
+                            textAnchor="middle"
+                            fill="#1e293b"
+                            fontSize={11}
+                            fontWeight={600}
+                            fontFamily='"Plus Jakarta Sans", sans-serif'
+                          >
+                            {yg.tahun}
+                          </text>
+                        </g>
+                      );
+                    })}
+                  </g>
+                );
+              })}
+            </svg>
+          </div>
         )}
       </div>
-
-      {/* Hover Detail & Summary Strip */}
-      {seriesPoints.length > 0 && (
-        <div className="border-t border-slate-200 bg-slate-50 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-          {hoveredPoint ? (
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <span className="font-bold text-slate-900">
-                {formatFullBulanTahun(hoveredPoint.tahun, hoveredPoint.bulan)}
-              </span>
-              <span className="font-mono tabular-nums">
-                Andil MtM:{' '}
-                <strong
-                  className={
-                    hoveredPoint.andilMom >= 0 ? 'text-emerald-700' : 'text-rose-700'
-                  }
-                >
-                  {formatAndil(hoveredPoint.andilMom, 4)}
-                </strong>{' '}
-                <span className="text-slate-500">
-                  ({formatSignedPct(hoveredPoint.infMom, 2)})
-                </span>
-              </span>
-              <span className="font-mono tabular-nums">
-                Andil YoY:{' '}
-                <strong
-                  className={
-                    hoveredPoint.andilYoy >= 0 ? 'text-emerald-700' : 'text-rose-700'
-                  }
-                >
-                  {formatAndil(hoveredPoint.andilYoy, 4)}
-                </strong>{' '}
-                <span className="text-slate-500">
-                  ({formatSignedPct(hoveredPoint.infYoy, 2)})
-                </span>
-              </span>
-              <span className="font-mono tabular-nums text-slate-600">
-                IHK: <strong className="text-slate-900">{formatIndex(hoveredPoint.ihk, 2)}</strong>
-              </span>
-            </div>
-          ) : summaryStats ? (
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-600">
-              <span>
-                <strong className="text-slate-900">{selectedCommodity?.namaKomoditas}</strong> ·{' '}
-                {seriesPoints.length} bulan ({startFullLabel} – {endFullLabel})
-              </span>
-              <span className="font-mono tabular-nums">
-                Puncak MtM: <strong className="text-slate-900">{formatAndil(summaryStats.mom.maxVal, 4)}</strong> ({summaryStats.mom.maxLabel})
-              </span>
-              <span className="font-mono tabular-nums">
-                Puncak YoY: <strong className="text-slate-900">{formatAndil(summaryStats.yoy.maxVal, 4)}</strong> ({summaryStats.yoy.maxLabel})
-              </span>
-            </div>
-          ) : null}
-
-          <span className="text-[11px] text-slate-400">
-            Arahkan kursor ke batang untuk rincian MtM, YoY, &amp; IHK
-          </span>
-        </div>
-      )}
     </section>
   );
 };

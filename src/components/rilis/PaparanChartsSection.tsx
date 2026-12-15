@@ -17,10 +17,10 @@ import {
 import type { GlobalRilisFilter, RilisInflasiRecord } from '../../types/rilisInflasi';
 import {
   getAndilByIndicator,
-  getAvailablePeriods,
   getBrsKelompokBreakdown,
   getBrsSummary,
   getKalbarRegionsInDatabase,
+  type AvailablePeriodItem,
 } from '../../utils/rilisInflasiAnalytics';
 import {
   formatFullBulanTahun,
@@ -41,10 +41,8 @@ interface PaparanChartsSectionProps {
   startSerial?: number;
   endSerial?: number;
   rangeLabel?: string;
-  rangeMode?: 'ALL' | 'LAST_12' | 'ACTIVE_YEAR' | 'CUSTOM';
-  onApplyPresetRange?: (mode: 'ALL' | 'LAST_12' | 'ACTIVE_YEAR') => void;
-  onChangeCustomStart?: (periodKey: string) => void;
-  onChangeCustomEnd?: (periodKey: string) => void;
+  availablePeriods?: AvailablePeriodItem[];
+  onCustomRangeChange?: (startKey: string, endKey: string) => void;
 }
 
 type ActiveChartTab = 'TREN' | 'KOMODITAS_ANDIL' | 'KELOMPOK' | 'TOP10' | 'WILAYAH';
@@ -57,10 +55,8 @@ export const PaparanChartsSection: React.FC<PaparanChartsSectionProps> = ({
   startSerial,
   endSerial,
   rangeLabel,
-  rangeMode = 'ALL',
-  onApplyPresetRange,
-  onChangeCustomStart,
-  onChangeCustomEnd,
+  availablePeriods,
+  onCustomRangeChange,
 }) => {
   const [activeChart, setActiveChart] = useState<ActiveChartTab>('TREN');
   const [lineMetric, setLineMetric] = useState<'YOY' | 'MOM'>(
@@ -76,18 +72,6 @@ export const PaparanChartsSection: React.FC<PaparanChartsSectionProps> = ({
   const periodLabel = formatFullBulanTahun(filter.tahun, filter.bulan);
   const indicatorLabel = filter.indicator === 'MOM' ? 'MtM' : 'YoY';
   const kalbarRegions = useMemo(() => getKalbarRegionsInDatabase(records), [records]);
-  const availablePeriods = useMemo(() => getAvailablePeriods(records), [records]);
-
-  const fallbackEndSerial = availablePeriods[0]
-    ? availablePeriods[0].tahun * 12 + (availablePeriods[0].bulan - 1)
-    : filter.tahun * 12 + (filter.bulan - 1);
-  const fallbackStartSerial = availablePeriods[availablePeriods.length - 1]
-    ? availablePeriods[availablePeriods.length - 1].tahun * 12 +
-      (availablePeriods[availablePeriods.length - 1].bulan - 1)
-    : 2024 * 12;
-
-  const effectiveStartSerial = startSerial ?? fallbackStartSerial;
-  const effectiveEndSerial = endSerial ?? fallbackEndSerial;
 
   const activeRegionName =
     kalbarRegions.find((r) => r.kodeKota === selectedKalbarRegion)?.namaKota ??
@@ -243,7 +227,7 @@ export const PaparanChartsSection: React.FC<PaparanChartsSectionProps> = ({
           {(
             [
               { id: 'TREN', label: 'Tren Kalbar vs Nasional' },
-              { id: 'KOMODITAS_ANDIL', label: 'Series Andil Komoditas (MtM / YoY)' },
+              { id: 'KOMODITAS_ANDIL', label: 'Series Andil Komoditas (MtM & YoY)' },
               { id: 'KELOMPOK', label: 'Andil per Kelompok' },
               { id: 'TOP10', label: 'Top 10 Pendorong Inflasi / Deflasi' },
               { id: 'WILAYAH', label: 'Perbandingan Kab/Kota Kalbar' },
@@ -269,6 +253,20 @@ export const PaparanChartsSection: React.FC<PaparanChartsSectionProps> = ({
           {activeRegionName} · Periode {periodLabel}
         </span>
       </div>
+
+      {/* Chart: Series Andil Komoditas (MtM & YoY) */}
+      {activeChart === 'KOMODITAS_ANDIL' && (
+        <PaparanCommodityAndilChart
+          records={records}
+          filter={filter}
+          activeRegion={selectedKalbarRegion}
+          activeRegionName={activeRegionName}
+          startSerial={startSerial}
+          endSerial={endSerial}
+          availablePeriods={availablePeriods}
+          onCustomRangeChange={onCustomRangeChange}
+        />
+      )}
 
       {/* Chart 1: Tren Kalbar vs Nasional */}
       {activeChart === 'TREN' && (
@@ -449,22 +447,6 @@ export const PaparanChartsSection: React.FC<PaparanChartsSectionProps> = ({
             )}
           </div>
         </section>
-      )}
-
-      {/* Chart 1B: Series Andil Komoditas (MtM / YoY) */}
-      {activeChart === 'KOMODITAS_ANDIL' && (
-        <PaparanCommodityAndilChart
-          records={records}
-          selectedKalbarRegion={selectedKalbarRegion}
-          activeRegionName={activeRegionName}
-          startSerial={effectiveStartSerial}
-          endSerial={effectiveEndSerial}
-          rangeMode={rangeMode}
-          activeYear={filter.tahun}
-          onApplyPresetRange={onApplyPresetRange ?? (() => {})}
-          onChangeCustomStart={onChangeCustomStart ?? (() => {})}
-          onChangeCustomEnd={onChangeCustomEnd ?? (() => {})}
-        />
       )}
 
       {/* Chart 2: Andil per Kelompok Pengeluaran */}

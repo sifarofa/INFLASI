@@ -292,7 +292,8 @@ export function downloadStructuredTableAsPng(params: {
   const padX = 28;
   const titleH = subtitle ? 64 : 44;
   const hasMultiGroups = Boolean(groupHeaders && groupHeaders.length > 0);
-  const hasSingleGroup = !hasMultiGroups && Boolean(groupHeader && groupHeader.startColIndex < columns.length);
+  const hasSingleGroup =
+    !hasMultiGroups && Boolean(groupHeader && groupHeader.startColIndex < columns.length);
   const hasGroup = hasMultiGroups || hasSingleGroup;
   const groupRowH = hasGroup ? 28 : 0;
   const colHeaderH = columns.some((c) => c.codeLabel) ? 42 : 34;
