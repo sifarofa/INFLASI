@@ -1,17 +1,14 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
-  Calculator,
   CheckCircle2,
   Download,
-  Edit3,
   Loader2,
   Lock,
   RefreshCw,
   RotateCcw,
-  Search,
 } from 'lucide-react';
 import type {
   AdminRole,
@@ -38,6 +35,8 @@ import {
   formatSignedPct,
 } from '../utils/formatters';
 import { exportSingleRegionWorkbook } from '../utils/excelExporter';
+import { useTableSort } from '../hooks/useTableSort';
+import { CompactToolbar, type ToolbarActionItem } from './ui/CompactToolbar';
 
 interface LembarKerjaViewProps {
   results: Record<RegionCode, RegionLKResult>;
@@ -74,7 +73,6 @@ type LKSortKey =
   | 'IHK_PREV'
   | 'IHK_CURR'
   | 'INFLASI';
-type SortDir = 'asc' | 'desc';
 
 export const LembarKerjaView: React.FC<LembarKerjaViewProps> = ({
   results,
@@ -92,8 +90,12 @@ export const LembarKerjaView: React.FC<LembarKerjaViewProps> = ({
   const [kelompokFilter, setKelompokFilter] = useState<string>('ALL');
   const [levelFilter, setLevelFilter] = useState<LevelFilter>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [sortKey, setSortKey] = useState<LKSortKey>('DEFAULT');
-  const [sortDir, setSortDir] = useState<SortDir>('asc');
+  const { sortKey, sortDir, toggleSort, resetSort } = useTableSort<LKSortKey>({
+    initialKey: 'DEFAULT',
+    initialDir: 'asc',
+    ascByDefaultKeys: ['DEFAULT', 'KODE', 'NAMA'],
+  });
+
   const [isRollingOver, setIsRollingOver] = useState<boolean>(false);
   const [rolloverNotice, setRolloverNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null
@@ -103,21 +105,13 @@ export const LembarKerjaView: React.FC<LembarKerjaViewProps> = ({
     field: 'nkPrev' | 'rhCurrent';
     draft: string;
   } | null>(null);
+  const navigatingCellRef = useRef<boolean>(false);
 
   const regionInfo = getRegionInfo(activeRegion);
   const lk = results[activeRegion];
   const prevMonth = getPrevMonthLabel(period);
   const currMonth = getCurrentMonthLabel(period);
   const isReadOnly = regionInfo.isAggregated;
-
-  const toggleSort = (key: Exclude<LKSortKey, 'DEFAULT'>) => {
-    if (sortKey === key) {
-      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
-    } else {
-      setSortKey(key);
-      setSortDir(key === 'KODE' || key === 'NAMA' ? 'asc' : 'desc');
-    }
-  };
 
   const renderSortIcon = (key: Exclude<LKSortKey, 'DEFAULT'>) => {
     if (sortKey !== key) {
@@ -197,27 +191,97 @@ export const LembarKerjaView: React.FC<LembarKerjaViewProps> = ({
     });
   };
 
-  const commitEdit = () => {
+  const commitEdit = (moveToNextRow = false) => {
     if (!editingCell || isReadOnly) {
       setEditingCell(null);
       return;
     }
+
+    const currentKode = editingCell.kode;
+    const currentField = editingCell.field;
     const parsed = Number(editingCell.draft.replace(',', '.'));
     if (Number.isFinite(parsed) && parsed >= 0) {
-      onUpdateCommodityInput(
-        activeRegion as KabKotaCode,
-        editingCell.kode,
-        editingCell.field,
-        parsed
-      );
+      onUpdateCommodityInput(activeRegion as KabKotaCode, currentKode, currentField, parsed);
     }
-    setEditingCell(null);
+
+    if (!moveToNextRow) {
+      setEditingCell(null);
+      return;
+    }
+
+    const currentIdx = filteredRows.findIndex((r) => r.kode === currentKode);
+    const nextCommodityRow =
+      currentIdx >= 0
+        ? filteredRows.slice(currentIdx + 1).find((r) => r.flag === 3)
+        : undefined;
+
+    if (nextCommodityRow) {
+      navigatingCellRef.current = true;
+      startEdit(nextCommodityRow, currentField);
+      requestAnimationFrame(() => {
+        navigatingCellRef.current = false;
+      });
+    } else {
+      setEditingCell(null);
+    }
   };
+
+  const handleRolloverAction = async () => {
+    if (!onRolloverPrevMonth) return;
+    setIsRollingOver(true);
+    setRolloverNotice(null);
+    try {
+      const targets = activeRegion === '6100' ? KAB_KOTA_CODES : [activeRegion as KabKotaCode];
+      const res = await onRolloverPrevMonth(targets);
+      setRolloverNotice({
+        type: 'ok',
+        text: `Rollover sukses: ${res.totalRolledRows} baris dari ${formatPeriodLabel(
+          res.prevPeriod
+        )} disalin menjadi NK (N-1) periode aktif.`,
+      });
+    } catch (err) {
+      setRolloverNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal rollover data bulan lalu.',
+      });
+    } finally {
+      setIsRollingOver(false);
+    }
+  };
+
+  const secondaryActions: ToolbarActionItem[] = [];
+  if (isProvinsi && onRolloverPrevMonth) {
+    secondaryActions.push({
+      id: 'rollover-prev',
+      label: isRollingOver ? 'Menarik NK (N) bulan lalu...' : 'Tarik NK (N) Bulan Lalu → NK (N-1)',
+      description:
+        connectionStatus === 'local'
+          ? 'Membutuhkan koneksi Supabase aktif'
+          : `Salin NK (N) periode sebelumnya ke NK (N-1) ${activeRegion}`,
+      icon: isRollingOver ? (
+        <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-700" />
+      ) : (
+        <RefreshCw className="h-3.5 w-3.5 text-sky-700" />
+      ),
+      onClick: () => void handleRolloverAction(),
+      disabled: isRollingOver || connectionStatus === 'local',
+    });
+  }
+  if (sortKey !== 'DEFAULT') {
+    secondaryActions.push({
+      id: 'reset-hierarchy',
+      label: 'Reset Urutan Hierarki',
+      description: 'Kembalikan urutan baris Kelompok → Subkelompok → Komoditas',
+      icon: <RotateCcw className="h-3.5 w-3.5 text-slate-600" />,
+      onClick: resetSort,
+      dividerBefore: secondaryActions.length > 0,
+    });
+  }
 
   const rowStyle = (flag: number) => {
     if (flag === 1) return 'bg-slate-100/90 font-bold text-slate-900';
     if (flag === 2) return 'bg-slate-50/90 font-semibold text-slate-800';
-    return 'bg-white text-slate-800 hover:bg-slate-50/80';
+    return 'bg-white text-slate-800 hover:bg-slate-50/90';
   };
 
   const inflasiColor = (val: number) => {
@@ -227,24 +291,24 @@ export const LembarKerjaView: React.FC<LembarKerjaViewProps> = ({
   };
 
   return (
-    <div className="space-y-4">
-      {/* Filter & Legend Bar */}
-      <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2.5">
-
-            <div>
-              <label
-                htmlFor="lk-kelompok"
-                className="block text-xs font-bold text-slate-700 mb-1"
-              >
-                Kelompok Pengeluaran
-              </label>
+    <div className="space-y-3">
+      <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+        <CompactToolbar
+          title="Lembar Kerja"
+          subtitle={`${activeRegion} · ${lk.regionName}`}
+          tooltip={
+            isReadOnly
+              ? `6100 Kalimantan Barat dihitung otomatis sebagai agregasi tertimbang 5 Kab/Kota (Read-only). Kolom Rumus: NK(${currMonth}), %NK, Andil, IHK, Inflasi.`
+              : `Kolom Input: NK(${prevMonth}) & RH(${currMonth}) — klik sel komoditas untuk ubah langsung, tekan Enter untuk lanjut ke baris bawahnya. Kolom Rumus otomatis menghitung NK(${currMonth}), %NK, Andil, IHK, Inflasi.`
+          }
+          filters={
+            <>
               <select
                 id="lk-kelompok"
+                aria-label="Filter Kelompok Pengeluaran"
                 value={kelompokFilter}
                 onChange={(e) => setKelompokFilter(e.target.value)}
-                className="h-9 rounded-md border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 focus:border-slate-900 focus:outline-none max-w-[260px]"
+                className="h-8 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-slate-900 focus:outline-none max-w-[210px]"
               >
                 <option value="ALL">Semua Kelompok (01–11)</option>
                 {lk.kelompokList.map((k) => (
@@ -253,119 +317,51 @@ export const LembarKerjaView: React.FC<LembarKerjaViewProps> = ({
                   </option>
                 ))}
               </select>
-            </div>
 
-            <div>
-              <label
-                htmlFor="lk-level"
-                className="block text-xs font-bold text-slate-700 mb-1"
-              >
-                Tampilan Baris
-              </label>
               <select
                 id="lk-level"
+                aria-label="Filter Tampilan Baris"
                 value={levelFilter}
                 onChange={(e) => setLevelFilter(e.target.value as LevelFilter)}
-                className="h-9 rounded-md border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 focus:border-slate-900 focus:outline-none"
+                className="h-8 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-slate-900 focus:outline-none"
               >
-                <option value="ALL">Semua Hierarki ({Math.max(0, lk.rows.length - 1)} baris)</option>
+                <option value="ALL">Semua Baris ({Math.max(0, lk.rows.length - 1)})</option>
                 <option value="SUMMARY">
-                  Kelompok & Subkelompok ({lk.kelompokList.length + lk.subkelompokList.length} baris)
+                  Kelompok & Sub ({lk.kelompokList.length + lk.subkelompokList.length})
                 </option>
-                <option value="COMMODITY">Hanya Komoditas ({lk.pakomCount} Pakom)</option>
+                <option value="COMMODITY">Komoditas ({lk.pakomCount} Pakom)</option>
               </select>
-            </div>
-
-            <div className="flex-1 min-w-[220px]">
-              <label
-                htmlFor="lk-search"
-                className="block text-xs font-bold text-slate-700 mb-1"
-              >
-                Cari Komoditas / Kode
-              </label>
-              <div className="relative">
-                <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  id="lk-search"
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Contoh: BERAS, 0112003, EMAS..."
-                  className="h-9 w-full rounded-md border border-slate-300 bg-white pl-8 pr-3 text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none"
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-end gap-2 shrink-0">
-            {sortKey !== 'DEFAULT' && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSortKey('DEFAULT');
-                  setSortDir('asc');
-                }}
-                className="h-9 inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>Urutan Hierarki</span>
-              </button>
-            )}
-            {isProvinsi && onRolloverPrevMonth && (
-              <button
-                type="button"
-                disabled={isRollingOver || connectionStatus === 'local'}
-                onClick={async () => {
-                  setIsRollingOver(true);
-                  setRolloverNotice(null);
-                  try {
-                    const targets =
-                      activeRegion === '6100' ? KAB_KOTA_CODES : [activeRegion as KabKotaCode];
-                    const res = await onRolloverPrevMonth(targets);
-                    setRolloverNotice({
-                      type: 'ok',
-                      text: `Rollover sukses: ${res.totalRolledRows} baris dari ${formatPeriodLabel(
-                        res.prevPeriod
-                      )} disalin menjadi NK (N-1) periode aktif.`,
-                    });
-                  } catch (err) {
-                    setRolloverNotice({
-                      type: 'err',
-                      text: err instanceof Error ? err.message : 'Gagal rollover data bulan lalu.',
-                    });
-                  } finally {
-                    setIsRollingOver(false);
-                  }
-                }}
-                title={
-                  connectionStatus === 'local'
-                    ? 'Membutuhkan koneksi Supabase aktif'
-                    : `Tarik NK (N) bulan lalu menjadi NK (N-1) untuk ${activeRegion}`
-                }
-                className="h-9 inline-flex items-center gap-1.5 rounded-md border border-sky-300 bg-sky-50 px-3 text-xs font-bold text-sky-900 hover:bg-sky-100 disabled:opacity-50 whitespace-nowrap"
-              >
-                {isRollingOver ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <RefreshCw className="h-3.5 w-3.5" />
-                )}
-                <span>Tarik NK (N) Bulan Lalu → NK (N-1)</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => exportSingleRegionWorkbook(lk, period)}
-              className="h-9 inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3.5 text-xs font-bold text-white hover:bg-slate-800 transition-colors whitespace-nowrap"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>Export LK {activeRegion} (.xlsx)</span>
-            </button>
-          </div>
-        </div>
+            </>
+          }
+          search={{
+            value: searchQuery,
+            onChange: setSearchQuery,
+            placeholder: 'Cari kode / komoditas...',
+            widthClassName: 'w-44 sm:w-52',
+          }}
+          rightSlot={
+            <span className="hidden xl:inline-flex items-center gap-1.5 text-[11px] font-mono text-slate-500 mr-1">
+              {isReadOnly ? (
+                <>
+                  <Lock className="h-3 w-3 text-slate-400" />
+                  <span>Read-only</span>
+                </>
+              ) : (
+                <span>{filteredRows.length} baris</span>
+              )}
+            </span>
+          }
+          primaryAction={{
+            label: `Export LK ${activeRegion} (.xlsx)`,
+            icon: <Download className="h-3.5 w-3.5" />,
+            onClick: () => exportSingleRegionWorkbook(lk, period),
+          }}
+          secondaryActions={secondaryActions}
+        />
 
         {rolloverNotice && (
           <div
-            className={`rounded-md border px-3 py-2 text-xs flex items-center gap-2 ${
+            className={`mx-4 my-2.5 rounded-md border px-3 py-2 text-xs flex items-center gap-2 ${
               rolloverNotice.type === 'ok'
                 ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
                 : 'border-rose-200 bg-rose-50 text-rose-800'
@@ -376,35 +372,8 @@ export const LembarKerjaView: React.FC<LembarKerjaViewProps> = ({
           </div>
         )}
 
-        {/* Column Legend Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-[11px] text-slate-600">
-          <div className="flex flex-wrap items-center gap-4">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-xs bg-sky-100 border border-sky-400 inline-block" />
-              <strong className="text-slate-800">Kolom Input Dinamis</strong>: NK ({prevMonth}) & RH ({currMonth})
-              {!isReadOnly && ' — klik sel komoditas untuk ubah langsung'}
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <Calculator className="h-3.5 w-3.5 text-slate-500" />
-              <strong className="text-slate-800">Kolom Rumus Otomatis</strong>: NK ({currMonth}), %NK, Andil, IHK, Inflasi
-            </span>
-          </div>
-          {isReadOnly ? (
-            <span className="inline-flex items-center gap-1 text-slate-700 font-medium">
-              <Lock className="h-3 w-3 text-slate-500" />
-              6100 Agregasi Otomatis 5 Kab/Kota (Read-only)
-            </span>
-          ) : (
-            <span className="font-mono text-slate-500">
-              Menampilkan {filteredRows.length} baris · klik header untuk sort
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* Main LK Data Table */}
-      <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
-        <div className="overflow-y-auto overflow-x-hidden max-h-[70vh]">
+        {/* Main LK Data Table */}
+        <div className="overflow-y-auto overflow-x-hidden max-h-[75vh]">
           <table className="w-full table-fixed text-left border-collapse text-[11px]">
             <colgroup>
               <col className="w-[7%]" />
@@ -420,7 +389,7 @@ export const LembarKerjaView: React.FC<LembarKerjaViewProps> = ({
               <col className="w-[6.5%]" />
               <col className="w-[7%]" />
             </colgroup>
-            <thead className="sticky top-0 z-20 bg-slate-100 border-b border-slate-300">
+            <thead className="sticky top-0 z-20 bg-slate-100 border-b border-slate-300 shadow-xs">
               <tr className="text-[10.5px] font-bold text-slate-800 select-none leading-tight">
                 <th
                   onClick={() => toggleSort('KODE')}
@@ -450,10 +419,11 @@ export const LembarKerjaView: React.FC<LembarKerjaViewProps> = ({
                 </th>
                 <th
                   onClick={() => toggleSort('NK_PREV')}
-                  className="py-2 px-1.5 text-right bg-sky-50 border-x border-sky-200 text-sky-900 cursor-pointer hover:bg-sky-100/70 align-middle"
-                  title={`NK (${prevMonth})`}
+                  className="py-2 px-1.5 text-right bg-slate-100 border-x border-slate-200 border-b-2 border-b-sky-500 text-slate-900 cursor-pointer hover:bg-slate-200/70 align-middle"
+                  title={`NK (${prevMonth}) — Input Dinamis`}
                 >
                   <span className="inline-flex items-center justify-end gap-0.5">
+                    <span className="text-sky-600 text-[8px]">●</span>
                     NK(N-1) {renderSortIcon('NK_PREV')}
                   </span>
                   <span className="block text-[9px] font-semibold text-sky-700 truncate">
@@ -494,10 +464,11 @@ export const LembarKerjaView: React.FC<LembarKerjaViewProps> = ({
                 </th>
                 <th
                   onClick={() => toggleSort('RH')}
-                  className="py-2 px-1.5 text-right bg-amber-50 border-x border-amber-200 text-amber-900 cursor-pointer hover:bg-amber-100/70 align-middle"
-                  title={`RH (${currMonth})`}
+                  className="py-2 px-1.5 text-right bg-slate-100 border-x border-slate-200 border-b-2 border-b-amber-500 text-slate-900 cursor-pointer hover:bg-slate-200/70 align-middle"
+                  title={`RH (${currMonth}) — Input Dinamis`}
                 >
                   <span className="inline-flex items-center justify-end gap-0.5">
+                    <span className="text-amber-600 text-[8px]">●</span>
                     RH(N) {renderSortIcon('RH')}
                   </span>
                   <span className="block text-[9px] font-semibold text-amber-700 truncate">
@@ -544,7 +515,7 @@ export const LembarKerjaView: React.FC<LembarKerjaViewProps> = ({
                 </th>
               </tr>
 
-              {/* Pinned Row 1 TOTAL / UMUM Summary */}
+              {/* Sticky Pinned Row: TOTAL / UMUM Summary */}
               <tr className="bg-slate-900 text-white font-mono text-[10.5px] border-t border-slate-700">
                 <td className="py-2 px-1.5 border-r border-slate-700">0</td>
                 <td
@@ -624,8 +595,6 @@ export const LembarKerjaView: React.FC<LembarKerjaViewProps> = ({
                                   : row.flag === 2
                                   ? 'pl-1.5'
                                   : 'pl-3'
-                                : row.flag === 1
-                                ? 'uppercase tracking-tight'
                                 : ''
                             }`}
                           >
@@ -647,38 +616,49 @@ export const LembarKerjaView: React.FC<LembarKerjaViewProps> = ({
                         {formatNKCompact(row.nk0)}
                       </td>
 
-                      {/* NK (N-1) Dynamic Input Cell */}
+                      {/* NK (N-1) Spreadsheet Cell */}
                       <td
                         onClick={() => !isEditingNk && startEdit(row, 'nkPrev')}
-                        title={`Rp ${formatNK(row.nkPrev)}${isCommodity && !isReadOnly ? ' — Klik untuk ubah' : ''}`}
-                        className={`py-1 px-1.5 text-right font-mono tabular-nums border-x border-sky-100 ${
-                          isCommodity && !isReadOnly
-                            ? 'bg-sky-50/40 hover:bg-sky-50 cursor-pointer text-slate-900'
-                            : 'bg-sky-50/20 text-slate-700'
+                        title={`Rp ${formatNK(row.nkPrev)}${
+                          isCommodity && !isReadOnly ? ' — Klik untuk ubah (Enter = baris bawah)' : ''
+                        }`}
+                        className={`p-0.5 text-right font-mono tabular-nums border-x border-slate-100 ${
+                          isCommodity && !isReadOnly ? 'cursor-text' : 'text-slate-700'
                         }`}
                       >
                         {isEditingNk ? (
                           <input
+                            key={`${row.kode}-nkPrev`}
                             type="text"
                             autoFocus
+                            onFocus={(e) => e.currentTarget.select()}
                             value={editingCell.draft}
                             onChange={(e) =>
                               setEditingCell({ ...editingCell, draft: e.target.value })
                             }
-                            onBlur={commitEdit}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') commitEdit();
-                              if (e.key === 'Escape') setEditingCell(null);
+                            onBlur={() => {
+                              if (!navigatingCellRef.current) commitEdit(false);
                             }}
-                            className="w-full min-w-0 rounded border border-sky-500 bg-white px-1 py-0.5 text-right text-[11px] font-mono focus:outline-none"
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                commitEdit(true);
+                              } else if (e.key === 'Escape') {
+                                setEditingCell(null);
+                              }
+                            }}
+                            className="w-full min-w-0 rounded border border-sky-600 bg-white px-1 py-0.5 text-right text-[11px] font-mono text-slate-900 focus:outline-none"
                           />
                         ) : (
-                          <span className="inline-flex items-center gap-0.5 justify-end w-full truncate">
-                            <span className="truncate">{formatNKCompact(row.nkPrev)}</span>
-                            {isCommodity && !isReadOnly && (
-                              <Edit3 className="h-2.5 w-2.5 text-sky-500 opacity-50 shrink-0" />
-                            )}
-                          </span>
+                          <div
+                            className={`px-1 py-0.5 rounded border border-transparent truncate ${
+                              isCommodity && !isReadOnly
+                                ? 'hover:border-slate-300 hover:bg-slate-50 text-slate-900'
+                                : ''
+                            }`}
+                          >
+                            {formatNKCompact(row.nkPrev)}
+                          </div>
                         )}
                       </td>
 
@@ -700,38 +680,49 @@ export const LembarKerjaView: React.FC<LembarKerjaViewProps> = ({
                         {formatNumber(row.pctNkCurrent, 2)}
                       </td>
 
-                      {/* RH (N) Dynamic Input Cell */}
+                      {/* RH (N) Spreadsheet Cell */}
                       <td
                         onClick={() => !isEditingRh && startEdit(row, 'rhCurrent')}
-                        title={`${formatNumber(row.rhCurrent, 6)}${isCommodity && !isReadOnly ? ' — Klik untuk ubah' : ''}`}
-                        className={`py-1 px-1.5 text-right font-mono tabular-nums border-x border-amber-100 ${
-                          isCommodity && !isReadOnly
-                            ? 'bg-amber-50/40 hover:bg-amber-50 cursor-pointer text-slate-900 font-medium'
-                            : 'bg-amber-50/20 text-slate-700'
+                        title={`${formatNumber(row.rhCurrent, 6)}${
+                          isCommodity && !isReadOnly ? ' — Klik untuk ubah (Enter = baris bawah)' : ''
+                        }`}
+                        className={`p-0.5 text-right font-mono tabular-nums border-x border-slate-100 ${
+                          isCommodity && !isReadOnly ? 'cursor-text font-medium' : 'text-slate-700'
                         }`}
                       >
                         {isEditingRh ? (
                           <input
+                            key={`${row.kode}-rhCurrent`}
                             type="text"
                             autoFocus
+                            onFocus={(e) => e.currentTarget.select()}
                             value={editingCell.draft}
                             onChange={(e) =>
                               setEditingCell({ ...editingCell, draft: e.target.value })
                             }
-                            onBlur={commitEdit}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') commitEdit();
-                              if (e.key === 'Escape') setEditingCell(null);
+                            onBlur={() => {
+                              if (!navigatingCellRef.current) commitEdit(false);
                             }}
-                            className="w-full min-w-0 rounded border border-amber-500 bg-white px-1 py-0.5 text-right text-[11px] font-mono focus:outline-none"
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                commitEdit(true);
+                              } else if (e.key === 'Escape') {
+                                setEditingCell(null);
+                              }
+                            }}
+                            className="w-full min-w-0 rounded border border-amber-600 bg-white px-1 py-0.5 text-right text-[11px] font-mono text-slate-900 focus:outline-none"
                           />
                         ) : (
-                          <span className="inline-flex items-center gap-0.5 justify-end w-full truncate">
-                            <span className="truncate">{formatNumber(row.rhCurrent, 3)}</span>
-                            {isCommodity && !isReadOnly && (
-                              <Edit3 className="h-2.5 w-2.5 text-amber-600 opacity-50 shrink-0" />
-                            )}
-                          </span>
+                          <div
+                            className={`px-1 py-0.5 rounded border border-transparent truncate ${
+                              isCommodity && !isReadOnly
+                                ? 'hover:border-slate-300 hover:bg-slate-50 text-slate-900'
+                                : ''
+                            }`}
+                          >
+                            {formatNumber(row.rhCurrent, 3)}
+                          </div>
                         )}
                       </td>
 
@@ -773,3 +764,4 @@ export const LembarKerjaView: React.FC<LembarKerjaViewProps> = ({
     </div>
   );
 };
+

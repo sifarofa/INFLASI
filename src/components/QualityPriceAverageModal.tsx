@@ -581,19 +581,19 @@ export const QualityPriceAverageModal: React.FC<QualityPriceAverageModalProps> =
 
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
-          {/* Controls Card */}
-          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 space-y-3.5">
+          {/* 2x2 Filter Controls Card */}
+          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
             {/* Presets row */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/80">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 mr-1">
                   <CalendarRange className="h-3.5 w-3.5" />
-                  Preset Rentang:
+                  Preset:
                 </span>
                 <button
                   type="button"
                   onClick={() => handleApplyPresetFullYear(2026)}
-                  className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-800 hover:bg-slate-100"
+                  className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100"
                 >
                   Jan–Des 2026
                 </button>
@@ -601,7 +601,7 @@ export const QualityPriceAverageModal: React.FC<QualityPriceAverageModalProps> =
                   <button
                     type="button"
                     onClick={() => handleApplyPresetFullYear(activePeriod.year)}
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-800 hover:bg-slate-100"
+                    className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100"
                   >
                     Jan–Des {activePeriod.year}
                   </button>
@@ -609,7 +609,7 @@ export const QualityPriceAverageModal: React.FC<QualityPriceAverageModalProps> =
                 <button
                   type="button"
                   onClick={handleApplyPresetActiveMonth}
-                  className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-800 hover:bg-slate-100"
+                  className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100"
                 >
                   Bulan Aktif ({formatShortMonthYear(activePeriod)})
                 </button>
@@ -617,120 +617,126 @@ export const QualityPriceAverageModal: React.FC<QualityPriceAverageModalProps> =
                   <button
                     type="button"
                     onClick={handleApplyPresetAllAvailable}
-                    className="rounded border border-sky-300 bg-sky-50 px-2.5 py-1 text-[11px] font-bold text-sky-900 hover:bg-sky-100"
+                    className="rounded border border-sky-300 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-900 hover:bg-sky-100"
                   >
-                    Semua Periode di DB ({availableRespondentPeriods.length} bln)
+                    Semua di DB ({availableRespondentPeriods.length} bln)
                   </button>
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => void loadRangeData()}
-                disabled={isLoading}
-                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
-              >
-                {isLoading ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-600" />
-                ) : (
-                  <RefreshCw className="h-3.5 w-3.5 text-slate-700" />
-                )}
-                <span>Muat Ulang Data DB</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <span className="hidden sm:inline text-[11px] font-mono text-slate-600">
+                  <span className="text-emerald-600">●</span> {periodCoverage.found.length}/
+                  {periodsInRange.length} bln ({loadedDatasets.length} dataset)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void loadRangeData()}
+                  disabled={isLoading}
+                  className="h-7 inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+                >
+                  {isLoading ? (
+                    <Loader2 className="h-3 w-3 animate-spin text-sky-600" />
+                  ) : (
+                    <RefreshCw className="h-3 w-3 text-slate-700" />
+                  )}
+                  <span>Muat Ulang</span>
+                </button>
+              </div>
             </div>
 
-            {/* Range + Region + Calculation Options Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
-              {/* Start Period */}
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">Dari Periode</label>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <select
-                    aria-label="Dari Bulan"
-                    value={startPeriod.month}
-                    onChange={(e) =>
-                      setStartPeriod((prev) => ({ ...prev, month: Number(e.target.value) }))
-                    }
-                    className="rounded border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold text-slate-900"
-                  >
-                    {BULAN_OPTIONS.map((b) => (
-                      <option key={b.value} value={b.value}>
-                        {b.label}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    aria-label="Dari Tahun"
-                    value={startPeriod.year}
-                    onChange={(e) =>
-                      setStartPeriod((prev) => ({ ...prev, year: Number(e.target.value) }))
-                    }
-                    className="rounded border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold text-slate-900"
-                  >
-                    {yearOptions.map((y) => (
-                      <option key={y} value={y}>
-                        {y}
-                      </option>
-                    ))}
-                  </select>
+            {/* Clean 2x2 Filter Grid */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {/* Cell (1,1): Rentang Periode */}
+              <div className="rounded-md border border-slate-200 bg-white p-2.5 space-y-1.5">
+                <span className="block text-[11px] font-bold text-slate-700">
+                  1. Rentang Periode ({formatShortMonthYear(normalizedRange.start)} –{' '}
+                  {formatShortMonthYear(normalizedRange.end)})
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-2 gap-1">
+                    <select
+                      aria-label="Dari Bulan"
+                      value={startPeriod.month}
+                      onChange={(e) =>
+                        setStartPeriod((prev) => ({ ...prev, month: Number(e.target.value) }))
+                      }
+                      className="h-8 rounded border border-slate-300 bg-white px-1.5 text-xs font-semibold text-slate-900"
+                    >
+                      {BULAN_OPTIONS.map((b) => (
+                        <option key={b.value} value={b.value}>
+                          {b.label}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Dari Tahun"
+                      value={startPeriod.year}
+                      onChange={(e) =>
+                        setStartPeriod((prev) => ({ ...prev, year: Number(e.target.value) }))
+                      }
+                      className="h-8 rounded border border-slate-300 bg-white px-1.5 text-xs font-semibold text-slate-900"
+                    >
+                      {yearOptions.map((y) => (
+                        <option key={y} value={y}>
+                          {y}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    <select
+                      aria-label="Sampai Bulan"
+                      value={endPeriod.month}
+                      onChange={(e) =>
+                        setEndPeriod((prev) => ({ ...prev, month: Number(e.target.value) }))
+                      }
+                      className="h-8 rounded border border-slate-300 bg-white px-1.5 text-xs font-semibold text-slate-900"
+                    >
+                      {BULAN_OPTIONS.map((b) => (
+                        <option key={b.value} value={b.value}>
+                          {b.label}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Sampai Tahun"
+                      value={endPeriod.year}
+                      onChange={(e) =>
+                        setEndPeriod((prev) => ({ ...prev, year: Number(e.target.value) }))
+                      }
+                      className="h-8 rounded border border-slate-300 bg-white px-1.5 text-xs font-semibold text-slate-900"
+                    >
+                      {yearOptions.map((y) => (
+                        <option key={y} value={y}>
+                          {y}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
               </div>
 
-              {/* End Period */}
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">Sampai Periode</label>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <select
-                    aria-label="Sampai Bulan"
-                    value={endPeriod.month}
-                    onChange={(e) =>
-                      setEndPeriod((prev) => ({ ...prev, month: Number(e.target.value) }))
-                    }
-                    className="rounded border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold text-slate-900"
-                  >
-                    {BULAN_OPTIONS.map((b) => (
-                      <option key={b.value} value={b.value}>
-                        {b.label}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    aria-label="Sampai Tahun"
-                    value={endPeriod.year}
-                    onChange={(e) =>
-                      setEndPeriod((prev) => ({ ...prev, year: Number(e.target.value) }))
-                    }
-                    className="rounded border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold text-slate-900"
-                  >
-                    {yearOptions.map((y) => (
-                      <option key={y} value={y}>
-                        {y}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {/* Region + Method */}
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  Cakupan Wilayah &amp; Metode
-                </label>
-                <div className="grid grid-cols-1 gap-1.5">
+              {/* Cell (1,2): Wilayah, Metode & Basis */}
+              <div className="rounded-md border border-slate-200 bg-white p-2.5 space-y-1.5">
+                <span className="block text-[11px] font-bold text-slate-700">
+                  2. Cakupan Wilayah, Metode &amp; Basis
+                </span>
+                <div className="grid grid-cols-3 gap-1.5">
                   {isProvinsi ? (
                     <select
                       aria-label="Cakupan Wilayah Export"
                       value={regionScope}
                       onChange={(e) => setRegionScope(e.target.value as 'ACTIVE' | 'ALL')}
-                      className="rounded border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold text-slate-900"
+                      className="h-8 rounded border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-900"
                     >
                       <option value="ACTIVE">
-                        Wilayah Aktif ({targetRegion} {getRegionInfo(targetRegion).shortName})
+                        {targetRegion} {getRegionInfo(targetRegion).shortName}
                       </option>
-                      <option value="ALL">Semua 5 Kab/Kota Kalbar</option>
+                      <option value="ALL">5 Kab/Kota</option>
                     </select>
                   ) : (
-                    <div className="rounded border border-slate-200 bg-slate-100 px-2.5 py-1.5 text-xs font-bold text-slate-800">
+                    <div className="h-8 flex items-center rounded border border-slate-200 bg-slate-100 px-2 text-xs font-bold text-slate-800 truncate">
                       {effectiveRegionLabel}
                     </div>
                   )}
@@ -738,21 +744,30 @@ export const QualityPriceAverageModal: React.FC<QualityPriceAverageModalProps> =
                     aria-label="Metode Rata-Rata"
                     value={method}
                     onChange={(e) => setMethod(e.target.value as PriceAggregationMethod)}
-                    className="rounded border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold text-slate-900"
+                    className="h-8 rounded border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-900"
                   >
-                    <option value="ARITHMETIC">Rata-Rata Aritmatika (Mean)</option>
-                    <option value="GEOMETRIC">Rata-Rata Geometrik (BPS)</option>
+                    <option value="GEOMETRIC">Geomean (BPS)</option>
+                    <option value="ARITHMETIC">Mean Aritmatika</option>
+                  </select>
+                  <select
+                    aria-label="Basis Penghitungan Rentang"
+                    value={basis}
+                    onChange={(e) => setBasis(e.target.value as RangeAggregationBasis)}
+                    className="h-8 rounded border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-900"
+                  >
+                    <option value="MONTHLY_AVERAGE">Rata²/Bln</option>
+                    <option value="OBSERVATION_AVERAGE">Semua Obs</option>
                   </select>
                 </div>
               </div>
 
-              {/* Frequencies + Basis */}
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  Frekuensi &amp; Basis Rentang
-                </label>
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2 rounded border border-slate-300 bg-white px-2.5 py-1.5">
+              {/* Cell (2,1): Frekuensi & Jenis Pasar */}
+              <div className="rounded-md border border-slate-200 bg-white p-2.5 space-y-1.5">
+                <span className="block text-[11px] font-bold text-slate-700">
+                  3. Frekuensi &amp; Jenis Pasar
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-2.5 rounded border border-slate-300 bg-white px-2.5 h-8">
                     {ALL_FREQUENCIES.map((freq) => {
                       const active = selectedFrequencies.includes(freq);
                       return (
@@ -766,75 +781,40 @@ export const QualityPriceAverageModal: React.FC<QualityPriceAverageModalProps> =
                             onChange={() => toggleFrequency(freq)}
                             className="h-3.5 w-3.5 rounded border-slate-300 text-slate-900"
                           />
-                          <span>{freq === 'MINGGUAN' ? 'Ming' : freq === 'DWIMINGGUAN' ? 'Dwiming' : 'Bul'}</span>
+                          <span>
+                            {freq === 'MINGGUAN' ? 'Ming' : freq === 'DWIMINGGUAN' ? 'Dwiming' : 'Bul'}
+                          </span>
                         </label>
                       );
                     })}
                   </div>
-                  <select
-                    aria-label="Basis Penghitungan Rentang"
-                    value={basis}
-                    onChange={(e) => setBasis(e.target.value as RangeAggregationBasis)}
-                    className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold text-slate-900"
-                  >
-                    <option value="MONTHLY_AVERAGE">Basis: Rata-Rata Antar Bulan (Sama Rata/Bln)</option>
-                    <option value="OBSERVATION_AVERAGE">Basis: Seluruh Observasi Responden</option>
-                  </select>
+
+                  <div className="flex-1 min-w-[140px] inline-flex items-center gap-1.5 rounded border border-slate-300 bg-white px-2.5 h-8">
+                    <Store className="h-3.5 w-3.5 text-slate-500 shrink-0" />
+                    <select
+                      aria-label="Filter Jenis Pasar"
+                      value={marketTypeFilter}
+                      onChange={(e) => setMarketTypeFilter(e.target.value)}
+                      className="w-full bg-transparent text-xs font-semibold text-slate-900 focus:outline-none"
+                    >
+                      <option value="ALL">Semua Jenis Pasar</option>
+                      {marketTypeOptions.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
               </div>
-            </div>
 
-            {/* Period DB coverage status */}
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-[11px]">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="font-bold text-slate-700">
-                  Rentang {formatShortMonthYear(normalizedRange.start)} – {formatShortMonthYear(normalizedRange.end)} ({periodsInRange.length} bln):
+              {/* Cell (2,2): Multi-Komoditas & Multi-Kualitas Dropdowns */}
+              <div className="rounded-md border border-slate-200 bg-white p-2.5 space-y-1.5">
+                <span className="block text-[11px] font-bold text-slate-700">
+                  4. Pilihan Komoditas &amp; Kualitas ({selectedQualityRows.length}/
+                  {scopedQualityRows.length} kualitas)
                 </span>
-                <span className="rounded bg-emerald-50 px-2 py-0.5 font-bold text-emerald-800 border border-emerald-200">
-                  {periodCoverage.found.length} bulan ada data ({loadedDatasets.length} dataset)
-                </span>
-                {periodCoverage.missing.length > 0 && (
-                  <span className="rounded bg-amber-50 px-2 py-0.5 font-semibold text-amber-900 border border-amber-200">
-                    {periodCoverage.missing.length} bulan belum diunggah (
-                    {periodCoverage.missing.slice(0, 4).map(formatShortMonthYear).join(', ')}
-                    {periodCoverage.missing.length > 4 ? ', ...' : ''})
-                  </span>
-                )}
-              </div>
-              <div className="font-bold text-slate-800">
-                Terpilih: <span className="text-sky-700">{selectedQualityRows.length}</span> / {scopedQualityRows.length} kualitas ·{' '}
-                <span className="text-emerald-700">{commodityRows.length}</span> komoditas
-              </div>
-            </div>
-
-            {loadError && (
-              <div className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800">
-                {loadError}
-              </div>
-            )}
-          </div>
-
-          {/* Filter Dropdowns (Jenis Pasar, Komoditas, Kualitas Dropdown Menu) & Preview Tabs */}
-          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Filter Jenis Pasar */}
-              <div className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 h-9">
-                <Store className="h-3.5 w-3.5 text-slate-500 shrink-0" />
-                <span className="text-[11px] font-bold text-slate-600">Jenis Pasar:</span>
-                <select
-                  aria-label="Filter Jenis Pasar"
-                  value={marketTypeFilter}
-                  onChange={(e) => setMarketTypeFilter(e.target.value)}
-                  className="bg-transparent text-xs font-bold text-slate-900 focus:outline-none pr-1"
-                >
-                  <option value="ALL">Semua Jenis Pasar</option>
-                  {marketTypeOptions.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                <div className="flex flex-wrap items-center gap-1.5">
 
               {/* Filter Multi-Komoditas Dropdown */}
               <div className="relative" ref={commodityDropdownRef}>
@@ -1115,12 +1095,38 @@ export const QualityPriceAverageModal: React.FC<QualityPriceAverageModalProps> =
                 )}
               </div>
             </div>
+            </div>
+            </div>
 
-            <div className="inline-flex rounded-md border border-slate-300 bg-slate-100 p-0.5 self-start xl:self-auto">
+            {periodCoverage.missing.length > 0 && (
+              <div className="flex items-center gap-1.5 text-[11px] text-amber-800 pt-1">
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-500 shrink-0" />
+                <span>
+                  Periode belum tersimpan:{' '}
+                  <strong className="font-semibold">
+                    {periodCoverage.missing.slice(0, 6).map(formatShortMonthYear).join(', ')}
+                    {periodCoverage.missing.length > 6
+                      ? ` (+${periodCoverage.missing.length - 6} bln lagi)`
+                      : ''}
+                  </strong>
+                </span>
+              </div>
+            )}
+
+            {loadError && (
+              <div className="rounded border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-medium text-rose-700">
+                {loadError}
+              </div>
+            )}
+          </div>
+
+          {/* Preview Tabs */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex rounded-md border border-slate-200 bg-slate-100 p-0.5">
               <button
                 type="button"
                 onClick={() => setPreviewTab('QUALITY')}
-                className={`rounded px-3 py-1 text-xs font-bold transition-colors ${
+                className={`rounded px-3 py-1 text-xs font-semibold transition-colors ${
                   previewTab === 'QUALITY'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -1131,7 +1137,7 @@ export const QualityPriceAverageModal: React.FC<QualityPriceAverageModalProps> =
               <button
                 type="button"
                 onClick={() => setPreviewTab('COMMODITY')}
-                className={`rounded px-3 py-1 text-xs font-bold transition-colors ${
+                className={`rounded px-3 py-1 text-xs font-semibold transition-colors ${
                   previewTab === 'COMMODITY'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -1140,6 +1146,10 @@ export const QualityPriceAverageModal: React.FC<QualityPriceAverageModalProps> =
                 Ringkasan Komoditas ({commodityRows.length})
               </button>
             </div>
+            <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+              {method === 'GEOMETRIC' ? 'Geomean BPS' : 'Mean Aritmatika'} ·{' '}
+              {basis === 'MONTHLY_AVERAGE' ? 'Rata² per Bulan' : 'Semua Observasi'}
+            </span>
           </div>
 
           {/* Removable selected commodity chips when subset is active */}

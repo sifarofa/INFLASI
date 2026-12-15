@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -12,8 +12,8 @@ import {
   Flag,
   Layers,
   Loader2,
+  MessageSquare,
   RotateCcw,
-  Search,
   Upload,
 } from 'lucide-react';
 import type {
@@ -39,6 +39,8 @@ import {
 import { formatIndex, formatNumber, formatSignedPct } from '../utils/formatters';
 import { formatShortMonthYear } from '../utils/qualityAverageCalculator';
 import { QualityPriceAverageModal } from './QualityPriceAverageModal';
+import { useTableSort } from '../hooks/useTableSort';
+import { CompactToolbar, type ToolbarActionItem } from './ui/CompactToolbar';
 
 interface RespondentRHViewProps {
   period: PeriodSelection;
@@ -98,8 +100,9 @@ interface RespondentRHViewProps {
 const ObservationNoteInput: React.FC<{
   value: string;
   highlighted?: boolean;
+  autoFocus?: boolean;
   onCommit: (nextNote: string) => void;
-}> = ({ value, highlighted, onCommit }) => {
+}> = ({ value, highlighted, autoFocus, onCommit }) => {
   const [draft, setDraft] = useState(value);
 
   useEffect(() => {
@@ -115,25 +118,144 @@ const ObservationNoteInput: React.FC<{
   return (
     <input
       type="text"
+      autoFocus={autoFocus}
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {
         if (e.key === 'Enter') {
+          commit();
           e.currentTarget.blur();
         } else if (e.key === 'Escape') {
           setDraft(value);
           e.currentTarget.blur();
         }
       }}
-      placeholder="Tulis catatan perbaikan..."
+      placeholder="Tulis catatan koreksi..."
       aria-label="Catatan perbaikan responden"
-      className={`w-full rounded border px-2 py-1 text-[11px] font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 ${
+      className={`w-full rounded border px-2 py-1.5 text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 ${
         highlighted
           ? 'border-indigo-300 bg-white focus:border-indigo-600 focus:ring-indigo-500/30'
           : 'border-slate-300 bg-white focus:border-slate-800 focus:ring-slate-500/20'
       }`}
     />
+  );
+};
+
+const ObservationNotePopoverCell: React.FC<{
+  obs: RespondentPriceObservation;
+  isFlagged: boolean;
+  isPriceEdited: boolean;
+  onToggleFlag: () => void;
+  onCommitNote: (note: string) => void;
+  onResetPrice?: () => void;
+}> = ({ obs, isFlagged, isPriceEdited, onToggleFlag, onCommitNote, onResetPrice }) => {
+  const [open, setOpen] = useState(false);
+  const popRef = useRef<HTMLDivElement>(null);
+  const hasNote = Boolean((obs.catatan ?? '').trim());
+
+  useEffect(() => {
+    if (!open) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (popRef.current && !popRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [open]);
+
+  return (
+    <div ref={popRef} className="relative flex items-center justify-center gap-1">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        title={hasNote ? `Catatan: ${obs.catatan}` : 'Tambah catatan / reset koreksi'}
+        aria-label="Catatan responden"
+        className={`relative inline-flex h-7 w-7 items-center justify-center rounded border text-xs transition-colors ${
+          hasNote || open
+            ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
+            : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+        }`}
+      >
+        <MessageSquare className="h-3.5 w-3.5" />
+        {hasNote && (
+          <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-indigo-600" />
+        )}
+      </button>
+
+      <button
+        type="button"
+        onClick={onToggleFlag}
+        title={isFlagged ? 'Ditandai Perlu Perbaikan (klik untuk batal)' : 'Tandai Perlu Perbaikan'}
+        aria-label="Tandai perlu perbaikan"
+        className={`inline-flex h-7 w-7 items-center justify-center rounded border text-xs transition-colors ${
+          isFlagged
+            ? 'border-indigo-500 bg-indigo-600 text-white'
+            : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+        }`}
+      >
+        <Flag className="h-3 w-3" />
+      </button>
+
+      {open && (
+        <div className="absolute right-0 top-full mt-1.5 z-40 w-72 rounded-lg border border-slate-200 bg-white p-3 shadow-xl space-y-2.5 text-left">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold text-slate-800 truncate">
+              Catatan · {obs.namaResponden}
+            </span>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              className="text-[11px] font-semibold text-slate-500 hover:text-slate-800"
+            >
+              Tutup
+            </button>
+          </div>
+          <ObservationNoteInput
+            value={obs.catatan ?? ''}
+            highlighted={isFlagged || isPriceEdited}
+            autoFocus
+            onCommit={onCommitNote}
+          />
+          <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={onToggleFlag}
+              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold transition-colors ${
+                isFlagged
+                  ? 'bg-indigo-600 text-white'
+                  : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <Flag className="h-3 w-3" />
+              <span>{isFlagged ? 'Perlu Perbaikan' : 'Tandai'}</span>
+            </button>
+
+            {isPriceEdited && onResetPrice && (
+              <button
+                type="button"
+                onClick={() => {
+                  onResetPrice();
+                  setOpen(false);
+                }}
+                className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>Reset Harga</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
   );
 };
 
@@ -242,6 +364,7 @@ const FREQUENCY_META: Record<
 
 type MovementFilter = 'ALL' | 'UP' | 'DOWN' | 'FLAT' | 'MISSING' | 'FLAGGED';
 type TableViewMode = 'OBSERVATIONS' | 'COMMODITY_SUMMARY';
+type DetailMode = 'RINGKAS' | 'LENGKAP';
 type RespSortKey =
   | 'KOMODITAS'
   | 'KUALITAS'
@@ -277,12 +400,21 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
 
   const [frequency, setFrequency] = useState<RespondentFrequency>('MINGGUAN');
   const [tableView, setTableView] = useState<TableViewMode>('OBSERVATIONS');
+  const [detailMode, setDetailMode] = useState<DetailMode>('RINGKAS');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [commodityFilter, setCommodityFilter] = useState<string>('ALL');
   const [marketTypeFilter, setMarketTypeFilter] = useState<string>('ALL');
   const [movementFilter, setMovementFilter] = useState<MovementFilter>('ALL');
-  const [sortKey, setSortKey] = useState<RespSortKey>('RH');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const {
+    sortKey,
+    sortDir,
+    toggleSort: rawToggleSort,
+    setSort: setRespSort,
+  } = useTableSort<RespSortKey>({
+    initialKey: 'RH',
+    initialDir: 'desc',
+    ascByDefaultKeys: ['KOMODITAS', 'KUALITAS', 'PASAR', 'RESPONDEN'],
+  });
   const [hidePrevPrice, setHidePrevPrice] = useState<boolean>(false);
   const [pageSize, setPageSize] = useState<number>(50);
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -607,14 +739,7 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
   );
 
   const toggleSort = (key: RespSortKey) => {
-    const isTextKey =
-      key === 'KOMODITAS' || key === 'KUALITAS' || key === 'PASAR' || key === 'RESPONDEN';
-    if (sortKey === key) {
-      setSortDir((d) => (d === 'desc' ? 'asc' : 'desc'));
-    } else {
-      setSortKey(key);
-      setSortDir(isTextKey ? 'asc' : 'desc');
-    }
+    rawToggleSort(key);
     setCurrentPage(1);
   };
 
@@ -630,182 +755,227 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
   };
 
   const rhColor = (rh: number | null) => {
-    if (rh === null) return 'text-amber-900 bg-amber-100/80 font-bold';
-    if (rh > 100.001) return 'text-rose-800 bg-rose-100/70 font-extrabold';
-    if (rh < 99.999) return 'text-emerald-800 bg-emerald-100/70 font-extrabold';
-    return 'text-slate-900 font-bold';
+    if (rh === null) return 'text-amber-700 font-bold';
+    if (rh > 100.001) return 'text-rose-700 font-bold';
+    if (rh < 99.999) return 'text-emerald-700 font-bold';
+    return 'text-slate-900 font-semibold';
   };
 
+  const topSecondaryActions: ToolbarActionItem[] = [];
+  if (onLoadDatasetsForRange) {
+    topSecondaryActions.push({
+      id: 'export-quality-avg',
+      label: 'Export Rata² Harga per Kualitas (.xlsx)',
+      description: 'Hitung rata-rata geometrik/mean lintas bulan & multi-komoditas',
+      icon: <CalendarRange className="h-3.5 w-3.5 text-emerald-700" />,
+      onClick: () => setIsQualityExportOpen(true),
+    });
+  }
+  if (currentDataset) {
+    topSecondaryActions.push({
+      id: 'export-responden',
+      label: 'Export Responden (.xlsx)',
+      description: `Unduh ${filteredObservations.length} observasi ${frequency}`,
+      icon: <Download className="h-3.5 w-3.5 text-slate-700" />,
+      onClick: () =>
+        exportRespondentAnalysisWorkbook(
+          filteredObservations,
+          period,
+          frequency,
+          currentDataset.regionCode
+        ),
+    });
+  }
+  if (isProvinsi) {
+    topSecondaryActions.push({
+      id: 'download-template',
+      label: `Download Template (${frequency})`,
+      icon: <Download className="h-3.5 w-3.5 text-slate-600" />,
+      onClick: () => exportRespondentTemplateWorkbook(frequency),
+      dividerBefore: topSecondaryActions.length > 0,
+    });
+    if (targetRegion === '6107') {
+      topSecondaryActions.push({
+        id: 'load-sample',
+        label: `Muat Contoh ${frequency} (6107)`,
+        icon: <FileSpreadsheet className="h-3.5 w-3.5 text-sky-700" />,
+        onClick: () => void handleLoadSample(),
+        disabled: isLoading,
+      });
+    }
+    if (currentDataset && stats.missing > 0) {
+      topSecondaryActions.push({
+        id: 'replace-missing-100',
+        label: `Replace RH Kosong → 100 (${stats.missing})`,
+        description: 'Isi seluruh baris dengan RH kosong menjadi 100',
+        icon: <RotateCcw className="h-3.5 w-3.5 text-amber-600" />,
+        onClick: () => void handleReplaceMissingWith100(),
+        dividerBefore: true,
+      });
+    }
+  }
+
   return (
-    <div className="space-y-5">
-      {/* Header & Frequency Selector (Synced to single top-bar Wilayah filter) */}
-      <section className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
-            <h2 className="text-lg font-extrabold tracking-tight text-slate-900">
-              Analisis Harga & RH per Responden — {targetRegion} {targetMeta.shortName} ({frequency})
-            </h2>
-            <p className="mt-0.5 text-xs font-medium text-slate-500">
-              {isProvinsi
-                ? `Evaluasi Relatif Harga (RH) per responden menggunakan Geometric Mean (Geomean) & agregasi hierarki berbobot BPS untuk ${targetRegion} (${formatPeriodLabel(period)}). Setiap unggahan tersimpan khusus pada periode aktif (tidak ganda lintas bulan).`
-                : `Tampilan harga tingkat responden (Geomean) & RH hasil unggahan Admin Provinsi untuk ${targetRegion} ${targetMeta.name} (${formatPeriodLabel(period)}).`}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {onLoadDatasetsForRange && (
-              <button
-                type="button"
-                onClick={() => setIsQualityExportOpen(true)}
-                className="h-9 inline-flex items-center gap-1.5 rounded-md bg-emerald-700 px-3 text-xs font-bold text-white hover:bg-emerald-800 transition-colors"
-              >
-                <CalendarRange className="h-3.5 w-3.5" />
-                <span>Export Rata² Harga per Kualitas (.xlsx)</span>
-              </button>
-            )}
-
-            {isProvinsi && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => exportRespondentTemplateWorkbook(frequency)}
-                  className="h-9 inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-slate-50"
-                >
-                  <Download className="h-3.5 w-3.5 text-slate-700" />
-                  <span>Download Template</span>
-                </button>
-
-                {targetRegion === '6107' && (
+    <div className="space-y-3">
+      {/* Header Toolbar & Frequency Switch */}
+      <section className="rounded-lg border border-slate-200 bg-white">
+        <CompactToolbar
+          title="Evaluasi RH Responden"
+          subtitle={`${targetRegion} ${targetMeta.shortName} · ${formatPeriodLabel(period)}`}
+          tooltip={
+            isProvinsi
+              ? `Evaluasi Relatif Harga (RH) per responden menggunakan Geometric Mean (Geomean) & agregasi hierarki berbobot BPS untuk ${targetRegion}. Setiap unggahan tersimpan khusus pada periode aktif.`
+              : `Tampilan harga tingkat responden (Geomean) & RH hasil unggahan Admin Provinsi untuk ${targetRegion} ${targetMeta.name}.`
+          }
+          filters={
+            <div className="inline-flex rounded-md border border-slate-200 bg-slate-100 p-0.5">
+              {(['MINGGUAN', 'DWIMINGGUAN', 'BULANAN'] as RespondentFrequency[]).map((freq) => {
+                const isActive = frequency === freq;
+                const loaded = datasets[`${targetRegion}_${freq}`];
+                const shortLabel =
+                  freq === 'MINGGUAN'
+                    ? 'Mingguan'
+                    : freq === 'DWIMINGGUAN'
+                    ? 'Dwimingguan'
+                    : 'Bulanan';
+                return (
                   <button
+                    key={freq}
                     type="button"
-                    onClick={() => void handleLoadSample()}
-                    disabled={isLoading}
-                    className="h-9 inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
-                  >
-                    <FileSpreadsheet className="h-3.5 w-3.5 text-sky-700" />
-                    <span>Muat Contoh {frequency}</span>
-                  </button>
-                )}
-
-                <label className="h-9 inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3.5 text-xs font-bold text-white hover:bg-slate-800 cursor-pointer">
-                  <Upload className="h-3.5 w-3.5" />
-                  <span>Upload Responden ({targetRegion})</span>
-                  <input
-                    type="file"
-                    accept=".csv,.xlsx,.xls"
-                    className="hidden"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) void handleParseFile(file, file.name);
-                      e.target.value = '';
+                    onClick={() => {
+                      setFrequency(freq);
+                      setCommodityFilter('ALL');
+                      setMarketTypeFilter('ALL');
+                      setMovementFilter('ALL');
+                      setRespSort('RH', 'desc');
+                      setCurrentPage(1);
+                      setErrorMsg(null);
+                      setApplySuccessMsg(null);
                     }}
+                    className={`rounded px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      isActive
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {shortLabel}
+                    {loaded ? (
+                      <span className="ml-1 font-mono text-[10px] text-emerald-700">
+                        ({loaded.observations.length})
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          }
+          rightSlot={
+            isProvinsi ? (
+              <label className="h-8 inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer whitespace-nowrap">
+                {isLoading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-700" />
+                ) : (
+                  <Upload className="h-3.5 w-3.5 text-slate-600" />
+                )}
+                <span>Upload ({targetRegion})</span>
+                <input
+                  type="file"
+                  accept=".csv,.xlsx,.xls"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) void handleParseFile(file, file.name);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            ) : undefined
+          }
+          primaryAction={
+            isProvinsi && currentDataset && onApplyCalculatedRhToLK
+              ? {
+                  label: isSyncingToLK ? 'Menyinkronkan...' : `Terapkan ke LK ${targetRegion}`,
+                  icon: isSyncingToLK ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  ),
+                  onClick: () => void handleApplyToLK(),
+                  disabled: isSyncingToLK,
+                  tone: 'primary',
+                }
+              : undefined
+          }
+          secondaryActions={topSecondaryActions}
+        />
+
+        {/* Compact Options & Available DB Periods Strip */}
+        {(isProvinsi || availableRespondentPeriods.length > 0) && (
+          <div className="px-4 py-2 bg-slate-50/70 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            {isProvinsi && (
+              <div className="flex flex-wrap items-center gap-4 text-slate-700">
+                <label className="inline-flex items-center gap-1.5 font-medium cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoSyncPrevMonth}
+                    onChange={(e) => setAutoSyncPrevMonth(e.target.checked)}
+                    className="rounded border-slate-300"
                   />
+                  <span>Auto-simpan harga N-1 ke periode sebelumnya</span>
                 </label>
-              </>
+                <label className="inline-flex items-center gap-1.5 font-medium cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoFillEmptyRh100}
+                    onChange={(e) => setAutoFillEmptyRh100(e.target.checked)}
+                    className="rounded border-slate-300"
+                  />
+                  <span>Auto RH kosong = 100</span>
+                </label>
+              </div>
             )}
-          </div>
-        </div>
 
-        {/* Available Multi-Year RH Responden Periods in DB */}
-        {availableRespondentPeriods.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50/80 px-3 py-2 text-[11px]">
-            <span className="font-bold text-slate-700 mr-1">
-              Data RH Tersedia di DB ({availableRespondentPeriods.length} bln):
-            </span>
-            {availableRespondentPeriods.slice(0, 18).map((p) => {
-              const isCurrent = p.year === period.year && p.month === period.month;
-              return (
-                <button
-                  key={`rh-period-${p.year}-${p.month}`}
-                  type="button"
-                  onClick={() => onSelectPeriod?.(p)}
-                  disabled={!onSelectPeriod}
-                  className={`rounded px-2 py-0.5 font-bold transition-colors ${
-                    isCurrent
-                      ? 'bg-slate-900 text-white'
-                      : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  {formatShortMonthYear(p)}
-                </button>
-              );
-            })}
-            {availableRespondentPeriods.length > 18 && (
-              <span className="font-semibold text-slate-500">
-                +{availableRespondentPeriods.length - 18} bulan lainnya
-              </span>
+            {availableRespondentPeriods.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="font-semibold text-slate-500 mr-1">
+                  DB ({availableRespondentPeriods.length} bln):
+                </span>
+                {availableRespondentPeriods.slice(0, 12).map((p) => {
+                  const isCurrent = p.year === period.year && p.month === period.month;
+                  return (
+                    <button
+                      key={`rh-period-${p.year}-${p.month}`}
+                      type="button"
+                      onClick={() => onSelectPeriod?.(p)}
+                      disabled={!onSelectPeriod}
+                      className={`rounded px-1.5 py-0.5 font-mono text-[10.5px] font-semibold transition-colors ${
+                        isCurrent
+                          ? 'bg-slate-900 text-white'
+                          : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {formatShortMonthYear(p)}
+                    </button>
+                  );
+                })}
+                {availableRespondentPeriods.length > 12 && (
+                  <span className="text-slate-500">
+                    +{availableRespondentPeriods.length - 12}
+                  </span>
+                )}
+              </div>
             )}
-          </div>
-        )}
-
-        {/* 3 Frequency Tabs */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {(['MINGGUAN', 'DWIMINGGUAN', 'BULANAN'] as RespondentFrequency[]).map((freq) => {
-            const item = FREQUENCY_META[freq];
-            const isActive = frequency === freq;
-            const loaded = datasets[`${targetRegion}_${freq}`];
-            return (
-              <button
-                key={freq}
-                type="button"
-                onClick={() => {
-                  setFrequency(freq);
-                  setCommodityFilter('ALL');
-                  setMarketTypeFilter('ALL');
-                  setMovementFilter('ALL');
-                  setSortKey('RH');
-                  setSortDir('desc');
-                  setCurrentPage(1);
-                  setErrorMsg(null);
-                  setApplySuccessMsg(null);
-                }}
-                className={`text-left rounded-md border p-3 transition-colors ${
-                  isActive
-                    ? 'border-slate-900 bg-slate-50'
-                    : 'border-slate-200 bg-white hover:border-slate-300'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-mono font-bold text-slate-900">{freq}</span>
-                  {loaded && (
-                    <span className="text-[11px] font-mono text-emerald-700 font-bold">
-                      {loaded.observations.length} responden · {loaded.commoditySummaries.length} kom
-                    </span>
-                  )}
-                </div>
-                <p className="mt-0.5 text-xs font-semibold text-slate-700">{item.label}</p>
-              </button>
-            );
-          })}
-        </div>
-
-        {isProvinsi && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50/60 px-3 py-2 text-xs">
-            <label className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={autoSyncPrevMonth}
-                onChange={(e) => setAutoSyncPrevMonth(e.target.checked)}
-                className="rounded border-slate-300"
-              />
-              <span>
-                Otomatis simpan harga bulan sebelumnya (N-1) dari file ini ke database periode sebelumnya
-              </span>
-            </label>
-            <span className="text-[11px] text-slate-500">
-              Data upload bulan sebelumnya yang sudah ada tetap aman (tidak tertimpa)
-            </span>
           </div>
         )}
 
         {errorMsg && (
-          <div className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+          <div className="mx-4 my-2 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
             {errorMsg}
           </div>
         )}
 
         {applySuccessMsg && (
-          <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900 flex items-center gap-2">
+          <div className="mx-4 my-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900 flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0" />
             <span>{applySuccessMsg}</span>
           </div>
@@ -814,147 +984,148 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
 
       {!currentDataset ? (
         <section className="rounded-lg border border-dashed border-slate-300 bg-white p-10 text-center">
-          <Layers className="h-7 w-7 text-slate-400 mx-auto mb-2.5" />
+          <Layers className="h-7 w-7 text-slate-400 mx-auto mb-2" />
           <h3 className="text-sm font-bold text-slate-800">
-            Belum Ada Data Responden {frequency} untuk {targetRegion} ({targetMeta.name})
+            Belum Ada Data Responden {frequency} ({targetRegion} {targetMeta.shortName})
           </h3>
-          <p className="mt-1 text-xs text-slate-500 max-w-xl mx-auto">
+          <p className="mt-1 text-xs text-slate-500 max-w-md mx-auto">
             {isProvinsi
-              ? `Unggah file Tabel Harga per Responden (.csv/.xlsx) untuk ${targetRegion} ${targetMeta.shortName} melalui tombol Upload di atas.`
-              : `Data harga per responden ${frequency} untuk ${targetMeta.name} belum diunggah oleh Admin Provinsi.`}
+              ? `Unggah file Tabel Harga per Responden (.csv/.xlsx) melalui tombol Upload di atas.`
+              : `Data harga per responden ${frequency} belum diunggah oleh Admin Provinsi.`}
           </p>
         </section>
       ) : (
         <>
-          {/* Respondent-Level KPI Strip */}
-          <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-            <div className="rounded-lg border border-slate-200 bg-white p-3.5">
-              <span className="text-xs font-semibold text-slate-700 block">Total Observasi</span>
-              <span className="mt-1 text-2xl font-mono font-extrabold text-slate-950 block tabular-nums">
+          {/* Compact KPI Strip */}
+          <section className="grid grid-cols-3 lg:grid-cols-6 gap-2.5">
+            <div className="rounded-lg border border-slate-200 bg-white px-3 py-2.5">
+              <span className="text-[11px] font-semibold text-slate-500 block">Total Observasi</span>
+              <span className="mt-0.5 text-lg font-mono font-extrabold text-slate-900 block tabular-nums">
                 {stats.total}
               </span>
             </div>
-            <div
+            <button
+              type="button"
               onClick={() => setMovementFilter(movementFilter === 'UP' ? 'ALL' : 'UP')}
-              className={`rounded-lg border p-3.5 cursor-pointer transition-colors ${
+              className={`text-left rounded-lg border px-3 py-2.5 transition-colors ${
                 movementFilter === 'UP'
-                  ? 'border-rose-500 bg-rose-50/60'
+                  ? 'border-slate-900 bg-slate-50'
                   : 'border-slate-200 bg-white hover:border-slate-300'
               }`}
             >
-              <span className="text-xs text-rose-800 font-semibold block">Harga Naik (RH &gt; 100)</span>
-              <span className="mt-1 text-2xl font-mono font-extrabold text-rose-800 block tabular-nums">
+              <span className="text-[11px] font-semibold text-slate-600 inline-flex items-center gap-1">
+                <span className="text-rose-600">●</span> Naik (&gt;100)
+              </span>
+              <span className="mt-0.5 text-lg font-mono font-extrabold text-rose-700 block tabular-nums">
                 {stats.up}
               </span>
-            </div>
-            <div
+            </button>
+            <button
+              type="button"
               onClick={() => setMovementFilter(movementFilter === 'DOWN' ? 'ALL' : 'DOWN')}
-              className={`rounded-lg border p-3.5 cursor-pointer transition-colors ${
+              className={`text-left rounded-lg border px-3 py-2.5 transition-colors ${
                 movementFilter === 'DOWN'
-                  ? 'border-emerald-500 bg-emerald-50/60'
+                  ? 'border-slate-900 bg-slate-50'
                   : 'border-slate-200 bg-white hover:border-slate-300'
               }`}
             >
-              <span className="text-xs text-emerald-800 font-semibold block">Harga Turun (RH &lt; 100)</span>
-              <span className="mt-1 text-2xl font-mono font-extrabold text-emerald-800 block tabular-nums">
+              <span className="text-[11px] font-semibold text-slate-600 inline-flex items-center gap-1">
+                <span className="text-emerald-600">●</span> Turun (&lt;100)
+              </span>
+              <span className="mt-0.5 text-lg font-mono font-extrabold text-emerald-700 block tabular-nums">
                 {stats.down}
               </span>
-            </div>
-            <div
+            </button>
+            <button
+              type="button"
               onClick={() => setMovementFilter(movementFilter === 'FLAT' ? 'ALL' : 'FLAT')}
-              className={`rounded-lg border p-3.5 cursor-pointer transition-colors ${
+              className={`text-left rounded-lg border px-3 py-2.5 transition-colors ${
                 movementFilter === 'FLAT'
-                  ? 'border-sky-500 bg-sky-50/60'
+                  ? 'border-slate-900 bg-slate-50'
                   : 'border-slate-200 bg-white hover:border-slate-300'
               }`}
             >
-              <span className="text-xs font-semibold text-slate-700 block">Harga Tetap (RH = 100)</span>
-              <span className="mt-1 text-2xl font-mono font-extrabold text-slate-950 block tabular-nums">
+              <span className="text-[11px] font-semibold text-slate-600 inline-flex items-center gap-1">
+                <span className="text-slate-400">●</span> Tetap (100)
+              </span>
+              <span className="mt-0.5 text-lg font-mono font-extrabold text-slate-900 block tabular-nums">
                 {stats.flat}
               </span>
-            </div>
-            <div
+            </button>
+            <button
+              type="button"
               onClick={() => setMovementFilter(movementFilter === 'MISSING' ? 'ALL' : 'MISSING')}
-              className={`rounded-lg border p-3.5 cursor-pointer transition-colors ${
+              className={`text-left rounded-lg border px-3 py-2.5 transition-colors ${
                 movementFilter === 'MISSING'
-                  ? 'border-amber-500 bg-amber-50/60'
+                  ? 'border-slate-900 bg-slate-50'
                   : 'border-slate-200 bg-white hover:border-slate-300'
               }`}
             >
-              <span className="text-xs font-semibold text-amber-800 block">Harga Kosong / Nol</span>
-              <span className="mt-1 text-2xl font-mono font-extrabold text-amber-800 block tabular-nums">
+              <span className="text-[11px] font-semibold text-slate-600 inline-flex items-center gap-1">
+                <span className="text-amber-500">●</span> Kosong
+              </span>
+              <span className="mt-0.5 text-lg font-mono font-extrabold text-amber-700 block tabular-nums">
                 {stats.missing}
               </span>
-            </div>
-            <div
+            </button>
+            <button
+              type="button"
               onClick={() => setMovementFilter(movementFilter === 'FLAGGED' ? 'ALL' : 'FLAGGED')}
-              className={`rounded-lg border p-3.5 cursor-pointer transition-colors ${
+              className={`text-left rounded-lg border px-3 py-2.5 transition-colors ${
                 movementFilter === 'FLAGGED'
-                  ? 'border-indigo-600 bg-indigo-50'
-                  : 'border-slate-200 bg-white hover:border-indigo-300'
+                  ? 'border-slate-900 bg-slate-50'
+                  : 'border-slate-200 bg-white hover:border-slate-300'
               }`}
             >
-              <span className="text-xs font-semibold text-indigo-900 inline-flex items-center gap-1">
-                <Flag className="h-3 w-3 text-indigo-700" /> Diperbaiki / Ditandai
+              <span className="text-[11px] font-semibold text-slate-600 inline-flex items-center gap-1">
+                <span className="text-indigo-600">●</span> Perbaikan
               </span>
-              <span className="mt-1 text-2xl font-mono font-extrabold text-indigo-700 block tabular-nums">
+              <span className="mt-0.5 text-lg font-mono font-extrabold text-indigo-700 block tabular-nums">
                 {stats.flagged}
               </span>
-            </div>
+            </button>
           </section>
 
-          {/* Filter & Analytical Table */}
+          {/* Main Analytical Table Card */}
           <section className="rounded-lg border border-slate-200 bg-white overflow-hidden">
-            <div className="px-4 pt-4 pb-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
-              <div className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setTableView('OBSERVATIONS')}
-                  className={`rounded px-3 py-1.5 text-xs font-bold transition-colors ${
-                    tableView === 'OBSERVATIONS'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-700 hover:text-slate-950'
-                  }`}
-                >
-                  Detail Responden ({filteredObservations.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTableView('COMMODITY_SUMMARY')}
-                  className={`rounded px-3 py-1.5 text-xs font-bold transition-colors ${
-                    tableView === 'COMMODITY_SUMMARY'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-700 hover:text-slate-950'
-                  }`}
-                >
-                  Ringkasan RH Komoditas ({filteredSummaries.length})
-                </button>
-              </div>
+            {/* Single-Row Table Filter Toolbar */}
+            <CompactToolbar
+              filters={
+                <>
+                  <div className="inline-flex rounded-md border border-slate-200 bg-slate-100 p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setTableView('OBSERVATIONS')}
+                      className={`rounded px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        tableView === 'OBSERVATIONS'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Responden ({filteredObservations.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTableView('COMMODITY_SUMMARY')}
+                      className={`rounded px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        tableView === 'COMMODITY_SUMMARY'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Ringkasan ({filteredSummaries.length})
+                    </button>
+                  </div>
 
-              {currentDataset.fileName && (
-                <span className="text-[11px] font-mono font-medium text-slate-700">
-                  Sumber: {currentDataset.fileName}
-                </span>
-              )}
-            </div>
-
-            <div className="p-4 border-b border-slate-200 flex flex-wrap items-end justify-between gap-3">
-              <div className="flex flex-wrap items-end gap-2.5 flex-1">
-                <div>
-                  <label
-                    htmlFor="resp-comm"
-                    className="block text-xs font-bold text-slate-800 mb-1"
-                  >
-                    Filter Komoditas
-                  </label>
                   <select
                     id="resp-comm"
+                    aria-label="Filter Komoditas"
                     value={commodityFilter}
                     onChange={(e) => {
                       setCommodityFilter(e.target.value);
                       setCurrentPage(1);
                     }}
-                    className="h-9 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none max-w-[230px]"
+                    className="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none max-w-[180px]"
                   >
                     <option value="ALL">
                       Semua Komoditas ({currentDataset.commoditySummaries.length})
@@ -965,168 +1136,106 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                       </option>
                     ))}
                   </select>
-                </div>
 
-                {tableView === 'OBSERVATIONS' && (
-                  <div>
-                    <label
-                      htmlFor="resp-mkt"
-                      className="block text-xs font-bold text-slate-800 mb-1"
-                    >
-                      Jenis Pasar
-                    </label>
+                  {tableView === 'OBSERVATIONS' && (
                     <select
                       id="resp-mkt"
+                      aria-label="Filter Jenis Pasar"
                       value={marketTypeFilter}
                       onChange={(e) => {
                         setMarketTypeFilter(e.target.value);
                         setCurrentPage(1);
                       }}
-                      className="h-9 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none"
+                      className="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none max-w-[140px]"
                     >
-                      <option value="ALL">Semua Jenis Pasar</option>
+                      <option value="ALL">Semua Pasar</option>
                       {marketTypes.map((m) => (
                         <option key={m} value={m}>
                           {m}
                         </option>
                       ))}
                     </select>
-                  </div>
-                )}
+                  )}
 
-                <div>
-                  <label
-                    htmlFor="resp-mov"
-                    className="block text-xs font-bold text-slate-800 mb-1"
-                  >
-                    Status RH / Penanda
-                  </label>
                   <select
                     id="resp-mov"
+                    aria-label="Filter Status RH"
                     value={movementFilter}
                     onChange={(e) => {
                       setMovementFilter(e.target.value as MovementFilter);
                       setCurrentPage(1);
                     }}
-                    className="h-9 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none"
+                    className="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none"
                   >
-                    <option value="ALL">Semua Pergerakan</option>
-                    <option value="UP">Naik (RH &gt; 100)</option>
-                    <option value="DOWN">Turun (RH &lt; 100)</option>
-                    <option value="FLAT">Tetap (RH = 100)</option>
-                    <option value="MISSING">Harga Kosong (.00)</option>
-                    <option value="FLAGGED">Diperbaiki / Ditandai ({stats.flagged})</option>
+                    <option value="ALL">Semua RH</option>
+                    <option value="UP">Naik (&gt;100)</option>
+                    <option value="DOWN">Turun (&lt;100)</option>
+                    <option value="FLAT">Tetap (100)</option>
+                    <option value="MISSING">Kosong</option>
+                    <option value="FLAGGED">Perbaikan ({stats.flagged})</option>
                   </select>
-                </div>
-
-                <div className="flex-1 min-w-[200px]">
-                  <label
-                    htmlFor="resp-search"
-                    className="block text-xs font-bold text-slate-800 mb-1"
-                  >
-                    Cari Responden / Pasar / Kualitas / Catatan
-                  </label>
-                  <div className="relative">
-                    <Search className="h-3.5 w-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      id="resp-search"
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => {
-                        setSearchQuery(e.target.value);
-                        setCurrentPage(1);
-                      }}
-                      placeholder="Nama toko, pasar, kualitas, komoditas, catatan..."
-                      className="h-9 w-full rounded-md border border-slate-300 bg-white pl-8 pr-3 text-xs font-medium text-slate-950 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {tableView === 'OBSERVATIONS' && (
-                  <button
-                    type="button"
-                    onClick={() => setHidePrevPrice((v) => !v)}
-                    className={`h-9 inline-flex items-center gap-1.5 rounded-md border px-3 text-xs font-bold transition-colors shrink-0 ${
-                      hidePrevPrice
-                        ? 'border-sky-600 bg-sky-50 text-sky-900 hover:bg-sky-100'
-                        : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
-                    }`}
-                  >
-                    {hidePrevPrice ? (
-                      <>
-                        <Eye className="h-3.5 w-3.5 text-sky-700" />
-                        <span>Tampilkan Harga N-1</span>
-                      </>
-                    ) : (
-                      <>
-                        <EyeOff className="h-3.5 w-3.5 text-slate-700" />
-                        <span>Sembunyikan Harga N-1</span>
-                      </>
-                    )}
-                  </button>
-                )}
-
-                {isProvinsi && (
-                  <>
-                    <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 cursor-pointer mr-1">
-                      <input
-                        type="checkbox"
-                        checked={autoFillEmptyRh100}
-                        onChange={(e) => setAutoFillEmptyRh100(e.target.checked)}
-                        className="rounded border-slate-300"
-                      />
-                      <span>Auto RH kosong = 100</span>
-                    </label>
-
-                    {stats.missing > 0 && (
+                </>
+              }
+              search={{
+                value: searchQuery,
+                onChange: (val) => {
+                  setSearchQuery(val);
+                  setCurrentPage(1);
+                },
+                placeholder: 'Cari toko, pasar, komoditas...',
+                widthClassName: 'w-44 sm:w-48',
+              }}
+              rightSlot={
+                tableView === 'OBSERVATIONS' ? (
+                  <div className="flex items-center gap-1.5">
+                    {detailMode === 'LENGKAP' && (
                       <button
                         type="button"
-                        onClick={() => void handleReplaceMissingWith100()}
-                        className="h-9 inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-3 text-xs font-bold text-amber-950 hover:bg-amber-100"
+                        onClick={() => setHidePrevPrice((v) => !v)}
+                        title={hidePrevPrice ? 'Tampilkan kolom Harga N-1' : 'Sembunyikan Harga N-1'}
+                        className={`h-8 inline-flex items-center gap-1 rounded-md border px-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                          hidePrevPrice
+                            ? 'border-sky-500 bg-sky-50 text-sky-900'
+                            : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
                       >
-                        <span>Replace RH Kosong → 100 ({stats.missing})</span>
-                      </button>
-                    )}
-
-                    {onApplyCalculatedRhToLK && (
-                      <button
-                        type="button"
-                        disabled={isSyncingToLK}
-                        onClick={() => void handleApplyToLK()}
-                        className="h-9 inline-flex items-center gap-1.5 rounded-md bg-sky-700 px-3 text-xs font-bold text-white hover:bg-sky-800 disabled:opacity-60 shrink-0"
-                      >
-                        {isSyncingToLK ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        {hidePrevPrice ? (
+                          <Eye className="h-3.5 w-3.5" />
                         ) : (
-                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          <EyeOff className="h-3.5 w-3.5" />
                         )}
-                        <span>
-                          {isSyncingToLK ? 'Menyinkronkan...' : `Terapkan ke LK ${targetRegion}`}
-                        </span>
+                        <span className="hidden xl:inline">N-1</span>
                       </button>
                     )}
-                  </>
-                )}
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    exportRespondentAnalysisWorkbook(
-                      filteredObservations,
-                      period,
-                      frequency,
-                      currentDataset.regionCode
-                    )
-                  }
-                  className="h-9 inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-slate-50 shrink-0"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>Export Responden (.xlsx)</span>
-                </button>
-              </div>
-            </div>
+                    <div className="inline-flex rounded-md border border-slate-200 bg-slate-100 p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setDetailMode('RINGKAS')}
+                        className={`rounded px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                          detailMode === 'RINGKAS'
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Ringkas
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDetailMode('LENGKAP')}
+                        className={`rounded px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                          detailMode === 'LENGKAP'
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Lengkap ({frequency === 'BULANAN' ? 'Bln' : 'M1–M5'})
+                      </button>
+                    </div>
+                  </div>
+                ) : undefined
+              }
+            />
 
             {tableView === 'COMMODITY_SUMMARY' ? (
               <div className="overflow-y-auto overflow-x-hidden max-h-[68vh]">
@@ -1145,7 +1254,7 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                         className="py-2 px-2.5 border-r border-slate-200 cursor-pointer hover:bg-slate-200/70"
                       >
                         <span className="inline-flex items-center gap-1">
-                          Kode & Komoditas {renderSortIcon('KOMODITAS')}
+                          Kode &amp; Komoditas {renderSortIcon('KOMODITAS')}
                         </span>
                       </th>
                       <th className="py-2 px-2 text-center border-r border-slate-200">
@@ -1186,24 +1295,26 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                             }}
                             className={`cursor-pointer transition-colors ${
                               flagCount > 0
-                                ? 'bg-indigo-50/75 hover:bg-indigo-100/65'
+                                ? 'bg-indigo-50/40 hover:bg-indigo-50/80'
                                 : 'hover:bg-slate-50'
                             }`}
                           >
                             <td
-                              className={`py-2 px-2.5 border-r border-slate-100 truncate ${
-                                flagCount > 0 ? 'border-l-4 border-l-indigo-600' : ''
-                              }`}
+                              className="py-2 px-2.5 border-r border-slate-100 truncate"
                               title={`${sum.kodeKomoditas} — ${sum.komoditas}`}
                             >
-                              <span className="font-mono text-[11px] font-bold text-slate-700 mr-2">
+                              {flagCount > 0 && (
+                                <span className="text-indigo-600 mr-1.5" title={`${flagCount} perbaikan`}>
+                                  ●
+                                </span>
+                              )}
+                              <span className="font-mono text-[11px] font-bold text-slate-600 mr-2">
                                 {sum.kodeKomoditas}
                               </span>
-                              <span className="font-bold text-slate-950">{sum.komoditas}</span>
+                              <span className="font-bold text-slate-900">{sum.komoditas}</span>
                               {flagCount > 0 && (
-                                <span className="ml-2 inline-flex items-center gap-1 rounded bg-indigo-100 px-1.5 py-0.5 text-[9.5px] font-bold text-indigo-900 border border-indigo-300">
-                                  <Flag className="h-2.5 w-2.5" />
-                                  {flagCount} perbaikan
+                                <span className="ml-2 text-[10px] font-semibold text-indigo-700">
+                                  ({flagCount} perbaikan)
                                 </span>
                               )}
                             </td>
@@ -1241,70 +1352,79 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                 <div className="overflow-y-auto overflow-x-hidden max-h-[68vh]">
                   <table className="w-full table-fixed text-left border-collapse text-[11px]">
                     <colgroup>
-                      {hidePrevPrice ? (
+                      {detailMode === 'RINGKAS' ? (
+                        <>
+                          <col className="w-[34%]" />
+                          <col className="w-[26%]" />
+                          <col className="w-[11%]" />
+                          <col className="w-[11%]" />
+                          <col className="w-[9%]" />
+                          <col className="w-[9%]" />
+                        </>
+                      ) : hidePrevPrice ? (
                         frequency === 'MINGGUAN' ? (
                           <>
-                            <col className="w-[18%]" />
-                            <col className="w-[14%]" />
-                            <col className="w-[28%]" />
+                            <col className="w-[21%]" />
+                            <col className="w-[16%]" />
+                            <col className="w-[31%]" />
+                            <col className="w-[8.5%]" />
+                            <col className="w-[8.5%]" />
                             <col className="w-[7.5%]" />
                             <col className="w-[7.5%]" />
-                            <col className="w-[7%]" />
-                            <col className="w-[18%]" />
                           </>
                         ) : frequency === 'DWIMINGGUAN' ? (
                           <>
-                            <col className="w-[22%]" />
-                            <col className="w-[16%]" />
-                            <col className="w-[21%]" />
-                            <col className="w-[8%]" />
-                            <col className="w-[8%]" />
-                            <col className="w-[7%]" />
-                            <col className="w-[18%]" />
+                            <col className="w-[25%]" />
+                            <col className="w-[19%]" />
+                            <col className="w-[24%]" />
+                            <col className="w-[8.5%]" />
+                            <col className="w-[8.5%]" />
+                            <col className="w-[7.5%]" />
+                            <col className="w-[7.5%]" />
                           </>
                         ) : (
                           <>
-                            <col className="w-[24%]" />
-                            <col className="w-[19%]" />
-                            <col className="w-[12%]" />
-                            <col className="w-[9%]" />
+                            <col className="w-[27%]" />
+                            <col className="w-[22%]" />
+                            <col className="w-[14%]" />
+                            <col className="w-[10%]" />
+                            <col className="w-[10%]" />
                             <col className="w-[9%]" />
                             <col className="w-[8%]" />
-                            <col className="w-[19%]" />
                           </>
                         )
                       ) : frequency === 'MINGGUAN' ? (
                         <>
-                          <col className="w-[15%]" />
-                          <col className="w-[11%]" />
-                          <col className="w-[21%]" />
-                          <col className="w-[21%]" />
+                          <col className="w-[16%]" />
+                          <col className="w-[13%]" />
+                          <col className="w-[23%]" />
+                          <col className="w-[23%]" />
+                          <col className="w-[6.5%]" />
+                          <col className="w-[6.5%]" />
                           <col className="w-[6%]" />
                           <col className="w-[6%]" />
-                          <col className="w-[5.5%]" />
-                          <col className="w-[14.5%]" />
                         </>
                       ) : frequency === 'DWIMINGGUAN' ? (
                         <>
-                          <col className="w-[19%]" />
-                          <col className="w-[14%]" />
-                          <col className="w-[15%]" />
-                          <col className="w-[15%]" />
-                          <col className="w-[7%]" />
-                          <col className="w-[7%]" />
-                          <col className="w-[7%]" />
+                          <col className="w-[20%]" />
                           <col className="w-[16%]" />
+                          <col className="w-[17%]" />
+                          <col className="w-[17%]" />
+                          <col className="w-[8%]" />
+                          <col className="w-[8%]" />
+                          <col className="w-[7%]" />
+                          <col className="w-[7%]" />
                         </>
                       ) : (
                         <>
-                          <col className="w-[21%]" />
-                          <col className="w-[17%]" />
-                          <col className="w-[10%]" />
-                          <col className="w-[10%]" />
+                          <col className="w-[23%]" />
+                          <col className="w-[19%]" />
+                          <col className="w-[12%]" />
+                          <col className="w-[12%]" />
+                          <col className="w-[9%]" />
+                          <col className="w-[9%]" />
                           <col className="w-[8%]" />
                           <col className="w-[8%]" />
-                          <col className="w-[8%]" />
-                          <col className="w-[18%]" />
                         </>
                       )}
                     </colgroup>
@@ -1350,8 +1470,8 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                             </button>
                           </div>
                         </th>
-                        {!hidePrevPrice && (
-                          <th className="py-1.5 px-2 border-r border-sky-200 bg-sky-100/90 text-sky-950 align-middle">
+                        {detailMode === 'LENGKAP' && !hidePrevPrice && (
+                          <th className="py-1.5 px-2 border-r border-slate-200 border-b-2 border-b-sky-500 bg-slate-100 text-slate-900 align-middle">
                             <div className="flex flex-wrap items-center justify-between gap-1">
                               <div className="inline-flex items-center gap-1">
                                 <span>Harga N-1</span>
@@ -1360,7 +1480,7 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                                   onClick={() => setHidePrevPrice(true)}
                                   title="Sembunyikan kolom Harga N-1"
                                   aria-label="Sembunyikan kolom Harga N-1"
-                                  className="rounded p-0.5 text-sky-900 hover:bg-sky-200/80"
+                                  className="rounded p-0.5 text-slate-500 hover:bg-slate-200 hover:text-slate-900"
                                 >
                                   <EyeOff className="h-3 w-3" />
                                 </button>
@@ -1377,8 +1497,8 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                                       title={`Urutkan berdasarkan Harga N-1 ${col}`}
                                       className={`inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[9.5px] font-mono font-bold transition-colors ${
                                         isActive
-                                          ? 'bg-sky-800 text-white'
-                                          : 'bg-white text-sky-950 hover:bg-sky-200'
+                                          ? 'bg-slate-900 text-white'
+                                          : 'bg-white text-slate-800 hover:bg-slate-200'
                                       }`}
                                     >
                                       <span>{col}</span>
@@ -1390,33 +1510,35 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                             </div>
                           </th>
                         )}
-                        <th className="py-1.5 px-2 border-r border-amber-200 bg-amber-100/90 text-amber-950 align-middle">
-                          <div className="flex flex-wrap items-center justify-between gap-1">
-                            <span>Harga N</span>
-                            <div className="inline-flex flex-wrap items-center gap-1">
-                              {meta.periodCols.map((col, idx) => {
-                                const k: RespSortKey = `CURR_${idx}`;
-                                const isActive = sortKey === k;
-                                return (
-                                  <button
-                                    key={`curr-sort-${col}`}
-                                    type="button"
-                                    onClick={() => toggleSort(k)}
-                                    title={`Urutkan berdasarkan Harga N ${col}`}
-                                    className={`inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[9.5px] font-mono font-bold transition-colors ${
-                                      isActive
-                                        ? 'bg-amber-800 text-white'
-                                        : 'bg-white text-amber-950 hover:bg-amber-200'
-                                    }`}
-                                  >
-                                    <span>{col}</span>
-                                    {isActive && renderSortIcon(k)}
-                                  </button>
-                                );
-                              })}
+                        {detailMode === 'LENGKAP' && (
+                          <th className="py-1.5 px-2 border-r border-slate-200 border-b-2 border-b-amber-500 bg-slate-100 text-slate-900 align-middle">
+                            <div className="flex flex-wrap items-center justify-between gap-1">
+                              <span>Harga N</span>
+                              <div className="inline-flex flex-wrap items-center gap-1">
+                                {meta.periodCols.map((col, idx) => {
+                                  const k: RespSortKey = `CURR_${idx}`;
+                                  const isActive = sortKey === k;
+                                  return (
+                                    <button
+                                      key={`curr-sort-${col}`}
+                                      type="button"
+                                      onClick={() => toggleSort(k)}
+                                      title={`Urutkan berdasarkan Harga N ${col}`}
+                                      className={`inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[9.5px] font-mono font-bold transition-colors ${
+                                        isActive
+                                          ? 'bg-slate-900 text-white'
+                                          : 'bg-white text-slate-800 hover:bg-slate-200'
+                                      }`}
+                                    >
+                                      <span>{col}</span>
+                                      {isActive && renderSortIcon(k)}
+                                    </button>
+                                  );
+                                })}
+                              </div>
                             </div>
-                          </div>
-                        </th>
+                          </th>
+                        )}
                         <th
                           onClick={() => toggleSort('AVG_PREV')}
                           title="Rata-rata geometrik (Geomean) harga N-1"
@@ -1457,10 +1579,10 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                         </th>
                         <th
                           onClick={() => toggleSort('FLAGGED')}
-                          className="py-2 px-2 text-left cursor-pointer hover:bg-slate-200/70 align-middle"
+                          className="py-2 px-1.5 text-center cursor-pointer hover:bg-slate-200/70 align-middle"
                         >
-                          <span className="inline-flex items-center gap-1">
-                            Catatan &amp; Perbaikan {renderSortIcon('FLAGGED')}
+                          <span className="inline-flex items-center justify-center gap-1">
+                            Catatan {renderSortIcon('FLAGGED')}
                           </span>
                         </th>
                       </tr>
@@ -1470,7 +1592,7 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                       {pagedRows.length === 0 ? (
                         <tr>
                           <td
-                            colSpan={hidePrevPrice ? 7 : 8}
+                            colSpan={detailMode === 'RINGKAS' ? 6 : hidePrevPrice ? 7 : 8}
                             className="py-10 text-center text-slate-600 font-medium"
                           >
                             Tidak ada observasi responden yang cocok dengan filter.
@@ -1486,20 +1608,24 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                               key={obs.id}
                               className={
                                 isHighlighted
-                                  ? 'bg-indigo-50/90 hover:bg-indigo-100/75 transition-colors align-top'
+                                  ? 'bg-indigo-50/45 hover:bg-indigo-50/75 transition-colors align-top'
                                   : 'hover:bg-slate-50/90 transition-colors align-top'
                               }
                             >
-                              <td
-                                className={`py-2 px-2 border-r border-slate-100 ${
-                                  isHighlighted ? 'border-l-4 border-l-indigo-600' : ''
-                                }`}
-                              >
+                              <td className="py-2 px-2 border-r border-slate-100">
                                 <div
                                   className="font-bold text-slate-950 truncate"
                                   title={`${obs.kodeKomoditas} — ${obs.komoditas}`}
                                 >
-                                  <span className="font-mono text-[10.5px] font-bold text-slate-700 mr-1">
+                                  {isHighlighted && (
+                                    <span
+                                      className="text-indigo-600 mr-1"
+                                      title={isPriceEdited ? 'Harga Diperbaiki' : 'Perlu Perbaikan'}
+                                    >
+                                      ●
+                                    </span>
+                                  )}
+                                  <span className="font-mono text-[10.5px] font-bold text-slate-600 mr-1">
                                     {obs.kodeKomoditas}
                                   </span>
                                   {obs.komoditas}
@@ -1510,23 +1636,14 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                                 >
                                   {obs.kualitas}
                                 </div>
-                                <div className="font-mono text-[10px] font-medium text-slate-600 truncate mt-0.5">
+                                <div className="font-mono text-[10px] font-medium text-slate-500 truncate mt-0.5">
                                   {obs.kodeKualitas} · Bobot {formatNumber(obs.bobotKualitas, 2)}
+                                  {isPriceEdited && (
+                                    <span className="ml-1.5 text-indigo-700 font-semibold">
+                                      · Diedit
+                                    </span>
+                                  )}
                                 </div>
-                                {(isPriceEdited || isFlagged) && (
-                                  <div className="mt-1 flex flex-wrap items-center gap-1">
-                                    {isPriceEdited && (
-                                      <span className="inline-flex items-center rounded bg-indigo-100 px-1.5 py-0.5 text-[9.5px] font-bold text-indigo-900 border border-indigo-300">
-                                        Harga Diperbaiki
-                                      </span>
-                                    )}
-                                    {isFlagged && (
-                                      <span className="inline-flex items-center gap-1 rounded bg-indigo-100 px-1.5 py-0.5 text-[9.5px] font-bold text-indigo-900 border border-indigo-300">
-                                        <Flag className="h-2.5 w-2.5" /> Perlu Perbaikan
-                                      </span>
-                                    )}
-                                  </div>
-                                )}
                               </td>
                               <td className="py-2 px-2 border-r border-slate-100">
                                 <div
@@ -1541,15 +1658,15 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                                 >
                                   {obs.pasar}
                                 </div>
-                                <div className="text-[10px] font-medium text-slate-600 truncate mt-0.5">
+                                <div className="text-[10px] font-medium text-slate-500 truncate mt-0.5">
                                   {obs.jenisPasar}
                                 </div>
                               </td>
 
-                              {!hidePrevPrice && (
-                                <td className="py-1.5 px-1.5 border-r border-slate-100 bg-sky-50/40">
+                              {detailMode === 'LENGKAP' && !hidePrevPrice && (
+                                <td className="py-1.5 px-1.5 border-r border-slate-100">
                                   {meta.periodCols.length === 1 ? (
-                                    <div className="rounded border border-sky-200/80 bg-white/90 px-2 py-1 text-right font-mono text-[11.5px] font-semibold tabular-nums text-slate-900">
+                                    <div className="rounded border border-slate-200 bg-slate-50/70 px-2 py-1 text-right font-mono text-[11.5px] font-semibold tabular-nums text-slate-900">
                                       {obs.prevPrices[0] ? formatNumber(obs.prevPrices[0], 0) : '—'}
                                     </div>
                                   ) : meta.periodCols.length === 5 ? (
@@ -1560,9 +1677,9 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                                           <div
                                             key={`${obs.id}-prev-${col}`}
                                             title={`${col}: ${val ? formatNumber(val, 0) : 'Kosong'}`}
-                                            className="rounded border border-sky-200/90 bg-white/95 px-0.5 py-0.5 text-center leading-tight"
+                                            className="rounded border border-slate-200 bg-slate-50/70 px-0.5 py-0.5 text-center leading-tight"
                                           >
-                                            <div className="text-[8.5px] font-bold text-sky-900">
+                                            <div className="text-[8.5px] font-bold text-slate-600">
                                               {col}
                                             </div>
                                             <div
@@ -1585,9 +1702,9 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                                         return (
                                           <div
                                             key={`${obs.id}-prev-${col}`}
-                                            className="flex items-center justify-between gap-1 rounded border border-sky-200/80 bg-white/95 px-1.5 py-0.5"
+                                            className="flex items-center justify-between gap-1 rounded border border-slate-200 bg-slate-50/70 px-1.5 py-0.5"
                                           >
-                                            <span className="text-[9.5px] font-bold text-sky-900">
+                                            <span className="text-[9.5px] font-bold text-slate-600">
                                               {col}
                                             </span>
                                             <span
@@ -1607,125 +1724,127 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                                 </td>
                               )}
 
-                              <td className="py-1.5 px-1.5 border-r border-slate-100 bg-amber-50/40">
-                                {meta.periodCols.length === 1 ? (
-                                  <div
-                                    className={`rounded border px-1.5 py-0.5 ${
-                                      obs.originalCurrPrices &&
-                                      obs.originalCurrPrices[0] !== obs.currPrices[0]
-                                        ? 'border-indigo-400 bg-indigo-50/85'
-                                        : 'border-amber-200/90 bg-white/95'
-                                    }`}
-                                  >
-                                    <EditablePriceInput
-                                      value={obs.currPrices[0] ?? null}
-                                      edited={Boolean(
+                              {detailMode === 'LENGKAP' && (
+                                <td className="py-1.5 px-1.5 border-r border-slate-100">
+                                  {meta.periodCols.length === 1 ? (
+                                    <div
+                                      className={`rounded border px-1.5 py-0.5 ${
                                         obs.originalCurrPrices &&
-                                          obs.originalCurrPrices[0] !== obs.currPrices[0]
-                                      )}
-                                      align="right"
-                                      ariaLabel={`Harga N ${obs.komoditas} ${obs.namaResponden}`}
-                                      onCommit={(nextVal) =>
-                                        onUpdateObservationPrice?.(
-                                          targetRegion,
-                                          frequency,
-                                          obs.id,
-                                          0,
-                                          nextVal
-                                        )
-                                      }
-                                    />
-                                  </div>
-                                ) : meta.periodCols.length === 5 ? (
-                                  <div className="grid grid-cols-5 gap-1 font-mono tabular-nums">
-                                    {meta.periodCols.map((col, idx) => {
-                                      const val = obs.currPrices[idx] ?? null;
-                                      const slotEdited = Boolean(
-                                        obs.originalCurrPrices &&
-                                          obs.originalCurrPrices[idx] !== obs.currPrices[idx]
-                                      );
-                                      return (
-                                        <div
-                                          key={`${obs.id}-curr-${col}`}
-                                          title={`Klik untuk edit ${col}: ${val ? formatNumber(val, 0) : 'Kosong'}`}
-                                          className={`rounded border px-0.5 py-0.5 text-center leading-tight ${
-                                            slotEdited
-                                              ? 'border-indigo-400 bg-indigo-50/85'
-                                              : 'border-amber-200/90 bg-white/95 hover:border-amber-400'
-                                          }`}
-                                        >
+                                        obs.originalCurrPrices[0] !== obs.currPrices[0]
+                                          ? 'border-indigo-400 bg-indigo-50/70'
+                                          : 'border-slate-200 bg-white'
+                                      }`}
+                                    >
+                                      <EditablePriceInput
+                                        value={obs.currPrices[0] ?? null}
+                                        edited={Boolean(
+                                          obs.originalCurrPrices &&
+                                            obs.originalCurrPrices[0] !== obs.currPrices[0]
+                                        )}
+                                        align="right"
+                                        ariaLabel={`Harga N ${obs.komoditas} ${obs.namaResponden}`}
+                                        onCommit={(nextVal) =>
+                                          onUpdateObservationPrice?.(
+                                            targetRegion,
+                                            frequency,
+                                            obs.id,
+                                            0,
+                                            nextVal
+                                          )
+                                        }
+                                      />
+                                    </div>
+                                  ) : meta.periodCols.length === 5 ? (
+                                    <div className="grid grid-cols-5 gap-1 font-mono tabular-nums">
+                                      {meta.periodCols.map((col, idx) => {
+                                        const val = obs.currPrices[idx] ?? null;
+                                        const slotEdited = Boolean(
+                                          obs.originalCurrPrices &&
+                                            obs.originalCurrPrices[idx] !== obs.currPrices[idx]
+                                        );
+                                        return (
                                           <div
-                                            className={`text-[8.5px] font-bold ${
-                                              slotEdited ? 'text-indigo-900' : 'text-amber-950'
+                                            key={`${obs.id}-curr-${col}`}
+                                            title={`Klik untuk edit ${col}: ${val ? formatNumber(val, 0) : 'Kosong'}`}
+                                            className={`rounded border px-0.5 py-0.5 text-center leading-tight ${
+                                              slotEdited
+                                                ? 'border-indigo-400 bg-indigo-50/70'
+                                                : 'border-slate-200 bg-white hover:border-slate-400'
                                             }`}
                                           >
-                                            {col}
+                                            <div
+                                              className={`text-[8.5px] font-bold ${
+                                                slotEdited ? 'text-indigo-800' : 'text-slate-600'
+                                              }`}
+                                            >
+                                              {col}
+                                            </div>
+                                            <EditablePriceInput
+                                              value={val}
+                                              edited={slotEdited}
+                                              align="center"
+                                              ariaLabel={`Harga ${col} ${obs.komoditas} ${obs.namaResponden}`}
+                                              onCommit={(nextVal) =>
+                                                onUpdateObservationPrice?.(
+                                                  targetRegion,
+                                                  frequency,
+                                                  obs.id,
+                                                  idx,
+                                                  nextVal
+                                                )
+                                              }
+                                            />
                                           </div>
-                                          <EditablePriceInput
-                                            value={val}
-                                            edited={slotEdited}
-                                            align="center"
-                                            ariaLabel={`Harga ${col} ${obs.komoditas} ${obs.namaResponden}`}
-                                            onCommit={(nextVal) =>
-                                              onUpdateObservationPrice?.(
-                                                targetRegion,
-                                                frequency,
-                                                obs.id,
-                                                idx,
-                                                nextVal
-                                              )
-                                            }
-                                          />
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                ) : (
-                                  <div className="grid grid-cols-2 gap-1 font-mono text-[10.5px] tabular-nums">
-                                    {meta.periodCols.map((col, idx) => {
-                                      const val = obs.currPrices[idx] ?? null;
-                                      const slotEdited = Boolean(
-                                        obs.originalCurrPrices &&
-                                          obs.originalCurrPrices[idx] !== obs.currPrices[idx]
-                                      );
-                                      return (
-                                        <div
-                                          key={`${obs.id}-curr-${col}`}
-                                          title={`Klik untuk edit ${col}: ${val ? formatNumber(val, 0) : 'Kosong'}`}
-                                          className={`flex items-center justify-between gap-1 rounded border px-1.5 py-0.5 ${
-                                            slotEdited
-                                              ? 'border-indigo-400 bg-indigo-50/85'
-                                              : 'border-amber-200/90 bg-white/95 hover:border-amber-400'
-                                          }`}
-                                        >
-                                          <span
-                                            className={`text-[9.5px] font-bold shrink-0 ${
-                                              slotEdited ? 'text-indigo-900' : 'text-amber-950'
+                                        );
+                                      })}
+                                    </div>
+                                  ) : (
+                                    <div className="grid grid-cols-2 gap-1 font-mono text-[10.5px] tabular-nums">
+                                      {meta.periodCols.map((col, idx) => {
+                                        const val = obs.currPrices[idx] ?? null;
+                                        const slotEdited = Boolean(
+                                          obs.originalCurrPrices &&
+                                            obs.originalCurrPrices[idx] !== obs.currPrices[idx]
+                                        );
+                                        return (
+                                          <div
+                                            key={`${obs.id}-curr-${col}`}
+                                            title={`Klik untuk edit ${col}: ${val ? formatNumber(val, 0) : 'Kosong'}`}
+                                            className={`flex items-center justify-between gap-1 rounded border px-1.5 py-0.5 ${
+                                              slotEdited
+                                                ? 'border-indigo-400 bg-indigo-50/70'
+                                                : 'border-slate-200 bg-white hover:border-slate-400'
                                             }`}
                                           >
-                                            {col}
-                                          </span>
-                                          <EditablePriceInput
-                                            value={val}
-                                            edited={slotEdited}
-                                            align="right"
-                                            ariaLabel={`Harga ${col} ${obs.komoditas} ${obs.namaResponden}`}
-                                            onCommit={(nextVal) =>
-                                              onUpdateObservationPrice?.(
-                                                targetRegion,
-                                                frequency,
-                                                obs.id,
-                                                idx,
-                                                nextVal
-                                              )
-                                            }
-                                          />
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                )}
-                              </td>
+                                            <span
+                                              className={`text-[9.5px] font-bold shrink-0 ${
+                                                slotEdited ? 'text-indigo-800' : 'text-slate-600'
+                                              }`}
+                                            >
+                                              {col}
+                                            </span>
+                                            <EditablePriceInput
+                                              value={val}
+                                              edited={slotEdited}
+                                              align="right"
+                                              ariaLabel={`Harga ${col} ${obs.komoditas} ${obs.namaResponden}`}
+                                              onCommit={(nextVal) =>
+                                                onUpdateObservationPrice?.(
+                                                  targetRegion,
+                                                  frequency,
+                                                  obs.id,
+                                                  idx,
+                                                  nextVal
+                                                )
+                                              }
+                                            />
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </td>
+                              )}
 
                               <td
                                 title={
@@ -1754,61 +1873,38 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                               >
                                 {obs.priceRelative ? formatIndex(obs.priceRelative, 3) : 'Kosong'}
                               </td>
-                              <td className="py-1.5 px-2">
-                                <div className="space-y-1.5">
-                                  <div className="flex flex-wrap items-center gap-1">
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        onUpdateObservationAnnotation?.(
-                                          targetRegion,
-                                          frequency,
-                                          obs.id,
-                                          { perluPerbaikan: !isFlagged }
-                                        )
-                                      }
-                                      className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-bold transition-colors ${
-                                        isFlagged
-                                          ? 'bg-indigo-600 text-white hover:bg-indigo-700'
-                                          : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
-                                      }`}
-                                    >
-                                      <Flag className="h-3 w-3" />
-                                      <span>
-                                        {isFlagged ? 'Perlu Perbaikan' : 'Tandai Perbaikan'}
-                                      </span>
-                                    </button>
-                                    {isPriceEdited && (
-                                      <button
-                                        type="button"
-                                        title="Kembalikan harga ke nilai awal sebelum diedit"
-                                        onClick={() =>
-                                          onResetObservationPrice?.(
+                              <td className="py-1.5 px-1.5">
+                                <ObservationNotePopoverCell
+                                  obs={obs}
+                                  isFlagged={isFlagged}
+                                  isPriceEdited={isPriceEdited}
+                                  onToggleFlag={() =>
+                                    onUpdateObservationAnnotation?.(
+                                      targetRegion,
+                                      frequency,
+                                      obs.id,
+                                      { perluPerbaikan: !isFlagged }
+                                    )
+                                  }
+                                  onCommitNote={(nextNote) =>
+                                    onUpdateObservationAnnotation?.(
+                                      targetRegion,
+                                      frequency,
+                                      obs.id,
+                                      { catatan: nextNote }
+                                    )
+                                  }
+                                  onResetPrice={
+                                    onResetObservationPrice
+                                      ? () =>
+                                          onResetObservationPrice(
                                             targetRegion,
                                             frequency,
                                             obs.id
                                           )
-                                        }
-                                        className="inline-flex items-center gap-1 rounded border border-indigo-300 bg-white px-1.5 py-0.5 text-[10px] font-bold text-indigo-800 hover:bg-indigo-50"
-                                      >
-                                        <RotateCcw className="h-2.5 w-2.5" />
-                                        <span>Reset</span>
-                                      </button>
-                                    )}
-                                  </div>
-                                  <ObservationNoteInput
-                                    value={obs.catatan ?? ''}
-                                    highlighted={isHighlighted}
-                                    onCommit={(nextNote) =>
-                                      onUpdateObservationAnnotation?.(
-                                        targetRegion,
-                                        frequency,
-                                        obs.id,
-                                        { catatan: nextNote }
-                                      )
-                                    }
-                                  />
-                                </div>
+                                      : undefined
+                                  }
+                                />
                               </td>
                             </tr>
                           );

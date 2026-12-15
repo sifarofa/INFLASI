@@ -20,7 +20,6 @@ import { BULAN_OPTIONS } from '../../data/regions';
 import { isSupabaseConfigured, type SupabaseConnectionStatus } from '../../lib/supabase';
 import {
   formatShortBulanTahun,
-  inferRilisUploadMode,
   inspectRilisFiles,
   isKalbarOrNasionalBenchmark,
   KALBAR_PROVINCE_CODE,
@@ -41,7 +40,6 @@ import {
   getKalbarRegionsInDatabase,
 } from '../../utils/rilisInflasiAnalytics';
 import { KelolaDataModal } from './KelolaDataModal';
-import { ColumnMapperModal } from './ColumnMapperModal';
 import { BrsTabView } from './BrsTabView';
 import { LintasWilayahTabView } from './LintasWilayahTabView';
 import { PaparanKalbarTabView } from './PaparanKalbarTabView';
@@ -79,13 +77,6 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
     wilayah: KALBAR_PROVINCE_CODE,
     indicator: 'YOY',
   });
-
-  // Fallback Column Mapper Modal State (only if an unmapped custom Excel is uploaded)
-  const [mapperSession, setMapperSession] = useState<{
-    mode: RilisUploadMode;
-    previews: ParsedSheetPreview[];
-  } | null>(null);
-  const [isImporting, setIsImporting] = useState<boolean>(false);
 
   // Restore from IndexedDB + Supabase on mount
   useEffect(() => {
@@ -254,10 +245,7 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
   const dataStatusBadge = useMemo(() => {
     if (availablePeriods.length === 0) return 'Belum Ada Data';
     const newest = availablePeriods[0];
-    const oldest = availablePeriods[availablePeriods.length - 1];
-    const minStr = formatShortBulanTahun(oldest.tahun, oldest.bulan);
-    const maxStr = formatShortBulanTahun(newest.tahun, newest.bulan);
-    return minStr === maxStr ? `Data: ${maxStr}` : `Data: ${minStr} – ${maxStr}`;
+    return `Data s.d. ${formatShortBulanTahun(newest.tahun, newest.bulan)}`;
   }, [availablePeriods]);
 
   const commitImportedRecords = useCallback(
@@ -316,24 +304,13 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
     [dbState, persistState]
   );
 
-  const handleAutoImportPreviews = async (previews: ParsedSheetPreview[]) => {
+  const handleImportWithMode = async (
+    previews: ParsedSheetPreview[],
+    mode: RilisUploadMode
+  ) => {
     const incoming = parseSheetsWithMapping(previews);
-    const mode = inferRilisUploadMode(previews, incoming);
     const uniqueFiles = Array.from(new Set(previews.map((p) => p.fileName)));
     return commitImportedRecords(incoming, mode, uniqueFiles);
-  };
-
-  const handleConfirmManualMapping = async () => {
-    if (!mapperSession) return;
-    setIsImporting(true);
-    try {
-      const incoming = parseSheetsWithMapping(mapperSession.previews);
-      const uniqueFiles = Array.from(new Set(mapperSession.previews.map((p) => p.fileName)));
-      await commitImportedRecords(incoming, mapperSession.mode, uniqueFiles);
-      setMapperSession(null);
-    } finally {
-      setIsImporting(false);
-    }
   };
 
   const handleLoadSampleDataset = async (kind: 'ALL_SAMPLES' | 'BPS_PUSAT_OKT2026') => {
@@ -442,21 +419,21 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
   );
 
   return (
-    <div className="-mx-3 sm:-mx-5 -mt-5 min-h-[calc(100vh-3.5rem)] bg-slate-50 flex flex-col">
-      {/* Thin Top Navigation Bar (h-14) */}
-      <div className="bg-white border-b border-slate-200 px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-6 min-w-0">
-          <h1 className="text-sm sm:text-base font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-            Monitoring Inflasi IHK Kalbar (6100)
+    <div className="-mx-3 sm:-mx-5 -mt-4 min-h-[calc(100vh-3rem)] bg-slate-50 flex flex-col">
+      {/* Thin Top Navigation Bar */}
+      <div className="bg-white border-b border-slate-200 px-4 sm:px-6 h-12 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-5 min-w-0">
+          <h1 className="text-sm font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+            Rilis &amp; Paparan Inflasi
           </h1>
 
-          {/* Primary Menu: BRS | Lintas Wilayah | Paparan Kalbar */}
+          {/* Primary Menu: BRS | Analisis Lintas Wilayah | Paparan Angka Kalbar */}
           <nav className="hidden md:flex items-center gap-1" aria-label="Menu Rilis Inflasi">
             {(
               [
                 { id: 'brs', label: 'BRS', icon: FileSpreadsheet },
-                { id: 'lintas_wilayah', label: 'Lintas Wilayah', icon: Globe2 },
-                { id: 'paparan', label: 'Paparan Kalbar', icon: Presentation },
+                { id: 'lintas_wilayah', label: 'Analisis Lintas Wilayah', icon: Globe2 },
+                { id: 'paparan', label: 'Paparan Angka Kalbar', icon: Presentation },
               ] as const
             ).map((item) => {
               const Icon = item.icon;
@@ -466,13 +443,13 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => setSubTab(item.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     active
-                      ? 'bg-slate-900 text-white'
+                      ? 'bg-slate-900 text-white font-bold'
                       : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                   }`}
                 >
-                  <Icon className={`h-3.5 w-3.5 ${active ? 'text-sky-300' : 'text-slate-400'}`} />
+                  <Icon className={`h-3.5 w-3.5 ${active ? 'text-slate-300' : 'text-slate-400'}`} />
                   <span>{item.label}</span>
                 </button>
               );
@@ -480,26 +457,26 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
           </nav>
         </div>
 
-        {/* Right: Single Compact Kelola Data Button + Small Data Status Badge */}
-        <div className="flex items-center gap-2.5 shrink-0">
-          <span
-            className={`hidden sm:inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold font-mono tabular-nums whitespace-nowrap ${
-              availablePeriods.length > 0
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                : 'border-slate-200 bg-slate-100 text-slate-500'
-            }`}
-          >
-            {isSyncing && <Loader2 className="h-3 w-3 animate-spin text-sky-700" />}
+        {/* Right: Single Compact Kelola Database Button + Latest Period Dot Status */}
+        <div className="flex items-center gap-3 shrink-0">
+          <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold font-mono tabular-nums text-slate-600 whitespace-nowrap">
+            {isSyncing ? (
+              <Loader2 className="h-3 w-3 animate-spin text-sky-700" />
+            ) : (
+              <span className={availablePeriods.length > 0 ? 'text-emerald-600' : 'text-slate-400'}>
+                {availablePeriods.length > 0 ? '●' : '○'}
+              </span>
+            )}
             <span>{dataStatusBadge}</span>
           </span>
 
           <button
             type="button"
             onClick={() => setKelolaOpen(true)}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-900 shadow-xs hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+            className="h-8 inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
           >
-            <Database className="h-3.5 w-3.5 text-sky-700" />
-            <span>Kelola Data</span>
+            <Database className="h-3.5 w-3.5 text-slate-600" />
+            <span>Kelola Database</span>
           </button>
         </div>
       </div>
@@ -509,8 +486,8 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
         {(
           [
             { id: 'brs', label: 'BRS' },
-            { id: 'lintas_wilayah', label: 'Lintas Wilayah' },
-            { id: 'paparan', label: 'Paparan Kalbar' },
+            { id: 'lintas_wilayah', label: 'Analisis Lintas Wilayah' },
+            { id: 'paparan', label: 'Paparan Angka Kalbar' },
           ] as const
         ).map((item) => (
           <button
@@ -528,11 +505,11 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
         ))}
       </div>
 
-      {/* 1-Row Global Filter Toolbar: [Tahun ▼] [Bulan ▼] [Wilayah ▼] + [MtM | YoY] */}
-      <div className="bg-white border-b border-slate-200 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
+      {/* Thin 1-Row Global Filter Toolbar: [Tahun] [Bulan] [Wilayah] + [MtM | YoY] */}
+      <div className="bg-white border-b border-slate-200 px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-1.5">
-            <label htmlFor="rilis-tahun" className="text-xs font-semibold text-slate-500">
+            <label htmlFor="rilis-tahun" className="text-xs font-medium text-slate-500">
               Tahun
             </label>
             <select
@@ -541,7 +518,7 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
               onChange={(e) =>
                 setFilter((prev) => ({ ...prev, tahun: Number(e.target.value) }))
               }
-              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-mono font-bold text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-mono font-semibold text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
             >
               {availableYears.map((y) => (
                 <option key={y} value={y}>
@@ -552,7 +529,7 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5">
-            <label htmlFor="rilis-bulan" className="text-xs font-semibold text-slate-500">
+            <label htmlFor="rilis-bulan" className="text-xs font-medium text-slate-500">
               Bulan
             </label>
             <select
@@ -561,7 +538,7 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
               onChange={(e) =>
                 setFilter((prev) => ({ ...prev, bulan: Number(e.target.value) }))
               }
-              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
             >
               {BULAN_OPTIONS.map((b) => (
                 <option key={b.value} value={b.value}>
@@ -572,7 +549,7 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5">
-            <label htmlFor="rilis-wilayah" className="text-xs font-semibold text-slate-500">
+            <label htmlFor="rilis-wilayah" className="text-xs font-medium text-slate-500">
               Wilayah
             </label>
             <select
@@ -581,7 +558,7 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
               onChange={(e) =>
                 setFilter((prev) => ({ ...prev, wilayah: e.target.value }))
               }
-              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none max-w-[230px]"
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none max-w-[230px]"
             >
               {wilayahOptions.map((w) => (
                 <option key={w.kodeKota} value={w.kodeKota}>
@@ -592,9 +569,9 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
           </div>
         </div>
 
-        {/* Segmented Switch [MtM | YoY] */}
+        {/* Toggle [MtM | YoY] */}
         <div
-          className="inline-flex items-center rounded-lg bg-slate-100 p-1 shrink-0"
+          className="inline-flex items-center rounded-lg bg-slate-100 p-0.5 shrink-0"
           role="group"
           aria-label="Indikator Inflasi"
         >
@@ -603,7 +580,7 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
               key={ind}
               type="button"
               onClick={() => setFilter((prev) => ({ ...prev, indicator: ind }))}
-              className={`rounded-md px-3.5 py-1 text-xs font-bold transition-colors whitespace-nowrap ${
+              className={`rounded-md px-3 py-1 text-xs font-bold transition-colors whitespace-nowrap ${
                 effectiveFilter.indicator === ind
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -615,15 +592,15 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
         </div>
       </div>
 
-      {/* Main Content Area */}
-      <div className="flex-1 px-4 sm:px-6 py-5">
+      {/* Main Content Area with Generous Whitespace (p-6) */}
+      <div className="flex-1 p-6">
         {isRestoring ? (
-          <div className="rounded-xl border border-slate-200 bg-white p-14 shadow-xs flex flex-col items-center justify-center gap-3 text-xs text-slate-600">
+          <div className="rounded-xl border border-slate-200 bg-white p-14 flex flex-col items-center justify-center gap-3 text-xs text-slate-600">
             <Loader2 className="h-6 w-6 animate-spin text-sky-700" />
             <span>Memulihkan database Rilis &amp; Paparan Inflasi...</span>
           </div>
         ) : dbState.records.length === 0 ? (
-          <div className="rounded-xl border border-slate-200 bg-white p-12 shadow-xs text-center space-y-4">
+          <div className="rounded-xl border border-slate-200 bg-white p-12 text-center space-y-4">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-slate-100 text-slate-500">
               <BarChart3 className="h-6 w-6" />
             </div>
@@ -633,28 +610,28 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
               </h2>
               <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
                 Unggah file <strong>LK Gabungan</strong> atau <strong>Rilis Bulanan BPS</strong> melalui tombol{' '}
-                <strong>Kelola Data</strong> di pojok kanan atas untuk mulai menampilkan BRS, Lintas Wilayah, dan Paparan Kalbar.
+                <strong>Kelola Database</strong> di pojok kanan atas untuk mulai bekerja.
               </p>
             </div>
             <div>
               <button
                 type="button"
                 onClick={() => setKelolaOpen(true)}
-                className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 transition-colors"
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 transition-colors"
               >
-                <Database className="h-3.5 w-3.5" />
-                <span>Buka Kelola Data</span>
+                <Database className="h-3.5 w-3.5 text-slate-600" />
+                <span>Buka Kelola Database</span>
               </button>
             </div>
           </div>
         ) : !hasDataForActivePeriod && subTab !== 'paparan' ? (
-          <div className="rounded-xl border border-amber-200 bg-white p-8 shadow-xs text-center space-y-3">
+          <div className="rounded-xl border border-slate-200 bg-white p-10 text-center space-y-3">
             <div className="text-sm font-bold text-slate-900">
               Periode {BULAN_OPTIONS.find((b) => b.value === effectiveFilter.bulan)?.label}{' '}
               {effectiveFilter.tahun} belum tersedia di database
             </div>
             <p className="text-xs text-slate-500">
-              Pilih periode yang sudah tersedia di bawah ini atau unggah rilis bulan tersebut lewat Kelola Data.
+              Pilih periode yang sudah tersedia di bawah ini atau unggah rilis bulan tersebut lewat Kelola Database.
             </p>
             {availablePeriods.length > 0 && (
               <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
@@ -665,7 +642,7 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
                     onClick={() =>
                       setFilter((prev) => ({ ...prev, tahun: p.tahun, bulan: p.bulan }))
                     }
-                    className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100"
+                    className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                   >
                     Buka {p.label}
                   </button>
@@ -693,7 +670,7 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
         )}
       </div>
 
-      {/* Zero-Friction Kelola Data Modal */}
+      {/* Kelola Database Slide-Over Drawer */}
       <KelolaDataModal
         isOpen={kelolaOpen}
         dbState={dbState}
@@ -701,27 +678,12 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
         isSyncing={isSyncing}
         syncError={syncError}
         onClose={() => setKelolaOpen(false)}
-        onAutoImportPreviews={handleAutoImportPreviews}
-        onOpenManualMapper={(mode, previews) => setMapperSession({ mode, previews })}
+        onImportWithMode={handleImportWithMode}
         onLoadSampleDataset={handleLoadSampleDataset}
         onDeletePeriod={handleDeletePeriod}
         onRestoreBackupJson={handleRestoreBackupJson}
         onClearDatabase={handleClearDatabase}
       />
-
-      {/* Optional Fallback Column Mapper Modal */}
-      {mapperSession && (
-        <ColumnMapperModal
-          mode={mapperSession.mode}
-          previews={mapperSession.previews}
-          isProcessing={isImporting}
-          onUpdatePreviews={(next) =>
-            setMapperSession((prev) => (prev ? { ...prev, previews: next } : null))
-          }
-          onConfirmImport={handleConfirmManualMapping}
-          onCancel={() => setMapperSession(null)}
-        />
-      )}
     </div>
   );
 };

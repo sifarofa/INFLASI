@@ -46,6 +46,8 @@ import {
 } from '../utils/excelParser';
 import { formatNKCompact, formatNumber, formatSignedPct } from '../utils/formatters';
 import { exportUploadTemplateWorkbook } from '../utils/excelExporter';
+import { useTableSort } from '../hooks/useTableSort';
+import { CompactToolbar, type ToolbarActionItem } from './ui/CompactToolbar';
 
 interface UpdateDataViewProps {
   period: PeriodSelection;
@@ -130,8 +132,17 @@ export const UpdateDataView: React.FC<UpdateDataViewProps> = ({
   const [saveErrorMsg, setSaveErrorMsg] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [isRollingOver, setIsRollingOver] = useState<boolean>(false);
-  const [previewSortKey, setPreviewSortKey] = useState<PreviewSortKey>('DIFF');
-  const [previewSortDir, setPreviewSortDir] = useState<'asc' | 'desc'>('desc');
+  const [diffAccordionOpen, setDiffAccordionOpen] = useState<boolean>(false);
+  const [historyOpen, setHistoryOpen] = useState<boolean>(false);
+  const {
+    sortKey: previewSortKey,
+    sortDir: previewSortDir,
+    toggleSort: togglePreviewSort,
+  } = useTableSort<PreviewSortKey>({
+    initialKey: 'DIFF',
+    initialDir: 'desc',
+    ascByDefaultKeys: ['KODE', 'NAMA', 'STATUS'],
+  });
 
   // Keep staged previews clean when top-bar region changes
   useEffect(() => {
@@ -143,6 +154,7 @@ export const UpdateDataView: React.FC<UpdateDataViewProps> = ({
     setRhError(null);
     setSaveSuccessMsg(null);
     setSaveErrorMsg(null);
+    setDiffAccordionOpen(false);
     setSyncPakomFromNk(!nk0Meta[targetRegion]?.isCustom);
   }, [targetRegion, nk0Meta]);
 
@@ -240,6 +252,15 @@ export const UpdateDataView: React.FC<UpdateDataViewProps> = ({
         mapped = fillMissingPakomRhWith100(mapped, effectiveInputs, effectiveNodes);
       }
 
+      const hasDiffOrUnmatched =
+        mapped.unmatchedCount > 0 ||
+        mapped.changes.some(
+          (c) =>
+            c.pakomStatus === 'BARU' ||
+            c.pakomStatus === 'DIHAPUS' ||
+            Math.abs(c.diff) > 0.0001
+        );
+
       if (kind === 'NK0') {
         setNk0Mapping(mapped);
         setActivePreviewTab('NK0');
@@ -249,6 +270,9 @@ export const UpdateDataView: React.FC<UpdateDataViewProps> = ({
       } else {
         setRhMapping(mapped);
         setActivePreviewTab('RH_CURRENT');
+      }
+      if (hasDiffOrUnmatched) {
+        setDiffAccordionOpen(true);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal membaca file Excel/CSV.';
@@ -395,6 +419,12 @@ export const UpdateDataView: React.FC<UpdateDataViewProps> = ({
     setRhMapping(filled);
     setActivePreviewTab('RH_CURRENT');
     setSaveSuccessMsg(null);
+    const hasDiffOrUnmatched =
+      filled.unmatchedCount > 0 ||
+      filled.changes.some((c) => Math.abs(c.diff) > 0.0001);
+    if (hasDiffOrUnmatched) {
+      setDiffAccordionOpen(true);
+    }
   };
 
   const activeMapping =
@@ -404,14 +434,7 @@ export const UpdateDataView: React.FC<UpdateDataViewProps> = ({
       ? nkMapping
       : rhMapping;
 
-  const togglePreviewSort = (key: PreviewSortKey) => {
-    if (previewSortKey === key) {
-      setPreviewSortDir((d) => (d === 'desc' ? 'asc' : 'desc'));
-    } else {
-      setPreviewSortKey(key);
-      setPreviewSortDir(key === 'KODE' || key === 'NAMA' || key === 'STATUS' ? 'asc' : 'desc');
-    }
-  };
+  const hasStagedUploads = Boolean(nk0Mapping || nkMapping || rhMapping);
 
   const renderPreviewSortIcon = (key: PreviewSortKey) => {
     if (previewSortKey !== key) return <ArrowUpDown className="h-3 w-3 opacity-35 shrink-0" />;
@@ -460,199 +483,232 @@ export const UpdateDataView: React.FC<UpdateDataViewProps> = ({
     });
   }, [activeMapping, showOnlyChanged, previewSortKey, previewSortDir]);
 
+  const secondaryActions: ToolbarActionItem[] = [
+    {
+      id: 'rollover-single',
+      label: isRollingOver ? 'Menarik NK (N) bulan lalu...' : `Tarik NK (N) ${prevMonthLabel} → NK (N-1) (${targetRegion})`,
+      description:
+        connectionStatus === 'local'
+          ? 'Membutuhkan koneksi Supabase aktif'
+          : `Hitung NK(N) bulan lalu menjadi nk_n1 periode ${formatPeriodLabel(period)}`,
+      icon: isRollingOver ? (
+        <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-700" />
+      ) : (
+        <RefreshCw className="h-3.5 w-3.5 text-sky-700" />
+      ),
+      onClick: () => void handleRollover([targetRegion]),
+      disabled: isRollingOver || connectionStatus === 'local',
+    },
+    {
+      id: 'rollover-all',
+      label: 'Rollover Semua 5 Kab/Kota',
+      description: 'Salin NK (N) bulan lalu untuk seluruh 5 kota IHK Kalbar',
+      icon: <RefreshCw className="h-3.5 w-3.5 text-slate-600" />,
+      onClick: () => void handleRollover(KAB_KOTA_CODES),
+      disabled: isRollingOver || connectionStatus === 'local',
+    },
+    {
+      id: 'replace-empty-rh',
+      label: 'Replace RH Kosong → 100',
+      description: 'Isi seluruh komoditas Pakom yang belum memiliki RH dengan 100',
+      icon: <Layers className="h-3.5 w-3.5 text-amber-600" />,
+      onClick: handleReplaceEmptyRhWith100,
+      dividerBefore: true,
+    },
+  ];
+
+  if (targetRegion === '6107') {
+    secondaryActions.push(
+      {
+        id: 'sample-nk0',
+        label: 'Muat Contoh NK0 (6107)',
+        icon: <FileSpreadsheet className="h-3.5 w-3.5 text-indigo-600" />,
+        onClick: () => void handleLoadSample('NK0'),
+        dividerBefore: true,
+      },
+      {
+        id: 'sample-nk',
+        label: 'Muat Contoh NK (6107)',
+        icon: <FileSpreadsheet className="h-3.5 w-3.5 text-sky-600" />,
+        onClick: () => void handleLoadSample('NK_PREV'),
+      },
+      {
+        id: 'sample-rh',
+        label: 'Muat Contoh RH (6107)',
+        icon: <FileSpreadsheet className="h-3.5 w-3.5 text-amber-600" />,
+        onClick: () => void handleLoadSample('RH_CURRENT'),
+      }
+    );
+  }
+
   return (
-    <div className="space-y-6">
-      {/* Step 1: Synchronized Context Banner + 5 Kab/Kota NK0 Status Strip */}
-      <section className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <p className="text-xs font-mono font-semibold uppercase tracking-wider text-sky-700">
-              PEMBARUAN BULANAN NK & RH · PAKOM NK0 TERSIMPAN PER WILAYAH
-            </p>
-            <h2 className="mt-1 text-lg font-extrabold tracking-tight text-slate-900">
-              Update Data — {targetRegion} {targetMeta.name} ({formatPeriodLabel(period)})
-            </h2>
-            <p className="mt-0.5 text-xs text-slate-500">
-              Target wilayah dan periode mengikuti filter tunggal di bilah atas. <strong>NK0 (Pakom Wilayah)</strong> tersimpan permanen di browser untuk seluruh 5 Kab/Kota; pembaruan bulanan cukup mengunggah <strong>NK ({prevMonthLabel})</strong> dan <strong>RH ({currMonthLabel})</strong>.
-            </p>
-          </div>
-
-          <div className="shrink-0 rounded-md border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-mono">
-            <div className="text-slate-500">Pakom Aktif ({targetRegion})</div>
-            <div className="mt-0.5 font-bold text-slate-900">
-              {currentPakomCount} komoditas · NK0 {formatNKCompact(results[targetRegion].umum.nk0)}
+    <div className="space-y-3">
+      {/* Main Toolbar + 5 Kab/Kota Compact Strip */}
+      <section className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+        <CompactToolbar
+          title="Update Data Bulanan"
+          subtitle={`${targetRegion} ${targetMeta.shortName} · ${formatPeriodLabel(period)}`}
+          tooltip={`Target wilayah & periode mengikuti filter atas. NK0 (Pakom Wilayah) tersimpan permanen per Kab/Kota; pembaruan bulanan cukup unggah NK (${prevMonthLabel}) dan RH (${currMonthLabel}) atau jalankan Rollover Supabase melalui menu Aksi.`}
+          rightSlot={
+            <div className="hidden xl:flex items-center gap-2 text-[11px] font-mono text-slate-600 mr-1">
+              <span>{currentPakomCount} kom</span>
+              <span>·</span>
+              <span>NK0 {formatNKCompact(results[targetRegion].umum.nk0)}</span>
+              <span className="inline-flex items-center gap-1">
+                <span
+                  className={currentNk0Meta?.isCustom ? 'text-emerald-600' : 'text-amber-500'}
+                >
+                  ●
+                </span>
+                <span>{currentNk0Meta?.isCustom ? 'NK0 Custom' : 'Baseline'}</span>
+              </span>
             </div>
-            <div
-              className={`mt-0.5 text-[11px] font-semibold ${
-                currentNk0Meta?.isCustom ? 'text-emerald-700' : 'text-amber-700'
-              }`}
-            >
-              {currentNk0Meta?.isCustom
-                ? `NK0 Tersimpan (${currentNk0Meta.fileName})`
-                : 'Belum upload NK0 wilayah ini'}
-            </div>
-          </div>
-        </div>
+          }
+          primaryAction={{
+            label: isSaving ? 'Menyimpan...' : 'Simpan & Hitung Ulang LK',
+            icon: isSaving ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Save className="h-3.5 w-3.5" />
+            ),
+            onClick: () => void handleSaveUpdates(),
+            disabled: !hasStagedUploads || isSaving,
+            tone: 'primary',
+          }}
+          secondaryActions={secondaryActions}
+        />
 
-        {/* 5 Kab/Kota Status Selector Strip (syncs directly with the single top filter) */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 pt-2 border-t border-slate-100">
-          {kabKotaList.map((reg) => {
-            const kCode = reg.code as KabKotaCode;
-            const isSelected = targetRegion === kCode;
-            const meta = nk0Meta[kCode];
-            const res = results[kCode];
-            return (
-              <button
-                key={kCode}
-                type="button"
-                onClick={() => onSelectRegion(kCode)}
-                className={`text-left rounded-md border p-3 transition-colors ${
-                  isSelected
-                    ? 'border-slate-900 bg-slate-900 text-white'
-                    : 'border-slate-200 bg-white text-slate-900 hover:border-slate-400'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={`font-mono text-xs font-bold ${
-                      isSelected ? 'text-sky-300' : 'text-slate-500'
-                    }`}
-                  >
-                    {kCode}
-                  </span>
-                  <span
-                    className={`font-mono text-xs font-bold tabular-nums ${
-                      isSelected
-                        ? res.umum.inflasi >= 0
-                          ? 'text-rose-300'
-                          : 'text-emerald-300'
-                        : res.umum.inflasi > 0.0005
-                        ? 'text-rose-700'
-                        : res.umum.inflasi < -0.0005
-                        ? 'text-emerald-700'
-                        : 'text-slate-600'
-                    }`}
-                  >
-                    {formatSignedPct(res.umum.inflasi, 2)}
-                  </span>
-                </div>
-                <div className="mt-0.5 text-xs font-bold truncate">{reg.shortName}</div>
-                <div
-                  className={`mt-1 text-[11px] font-mono ${
+        {/* Compact 5 Kab/Kota Selector Strip */}
+        <div className="p-3 bg-slate-50/50 border-b border-slate-100">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+            {kabKotaList.map((reg) => {
+              const kCode = reg.code as KabKotaCode;
+              const isSelected = targetRegion === kCode;
+              const meta = nk0Meta[kCode];
+              const res = results[kCode];
+              return (
+                <button
+                  key={kCode}
+                  type="button"
+                  onClick={() => onSelectRegion(kCode)}
+                  className={`text-left rounded-md border px-2.5 py-2 transition-colors ${
                     isSelected
-                      ? 'text-slate-300'
-                      : meta?.isCustom
-                      ? 'text-emerald-700'
-                      : 'text-amber-700'
+                      ? 'border-slate-900 bg-slate-900 text-white'
+                      : 'border-slate-200 bg-white text-slate-900 hover:border-slate-400'
                   }`}
                 >
-                  {res.pakomCount} kom · {meta?.isCustom ? 'NK0 Tersimpan' : 'Baseline Awal'}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Rollover Antarbulan Bar */}
-        <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
-          <div className="text-xs text-slate-600">
-            <span className="font-semibold text-slate-800">Rollover Antarbulan Supabase:</span>{' '}
-            <span>
-              Hitung <span className="font-mono">NK(N) = NK(N-1) × RH(N)/100</span> dari{' '}
-              <strong>{prevMonthLabel}</strong> menjadi <strong>NK (N-1)</strong> periode{' '}
-              <strong>{formatPeriodLabel(period)}</strong>.
-            </span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold truncate">
+                      <span
+                        className={`font-mono mr-1.5 ${
+                          isSelected ? 'text-sky-300' : 'text-slate-500'
+                        }`}
+                      >
+                        {kCode}
+                      </span>
+                      {reg.shortName}
+                    </span>
+                    <span
+                      className={`font-mono text-[11px] font-bold tabular-nums shrink-0 ${
+                        isSelected
+                          ? res.umum.inflasi >= 0
+                            ? 'text-rose-300'
+                            : 'text-emerald-300'
+                          : res.umum.inflasi > 0.0005
+                          ? 'text-rose-700'
+                          : res.umum.inflasi < -0.0005
+                          ? 'text-emerald-700'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      {formatSignedPct(res.umum.inflasi, 2)}
+                    </span>
+                  </div>
+                  <div
+                    className={`mt-0.5 text-[10.5px] font-mono flex items-center gap-1.5 ${
+                      isSelected ? 'text-slate-300' : 'text-slate-500'
+                    }`}
+                  >
+                    <span
+                      className={
+                        meta?.isCustom
+                          ? isSelected
+                            ? 'text-emerald-300'
+                            : 'text-emerald-600'
+                          : isSelected
+                          ? 'text-amber-300'
+                          : 'text-amber-500'
+                      }
+                    >
+                      ●
+                    </span>
+                    <span>
+                      {res.pakomCount} kom · {meta?.isCustom ? 'NK0 Tersimpan' : 'Baseline'}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
           </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              disabled={isRollingOver || connectionStatus === 'local'}
-              onClick={() => void handleRollover([targetRegion])}
-              title={
-                connectionStatus === 'local'
-                  ? 'Membutuhkan koneksi Supabase aktif (VITE_SUPABASE_URL)'
-                  : `Tarik NK (N) bulan lalu ke NK (N-1) untuk ${targetRegion}`
-              }
-              className="inline-flex items-center gap-1.5 rounded-md border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-900 hover:bg-sky-100 disabled:opacity-50 whitespace-nowrap"
-            >
-              {isRollingOver ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="h-3.5 w-3.5" />
-              )}
-              <span>Tarik NK (N) Bulan Lalu → NK (N-1)</span>
-            </button>
-            <button
-              type="button"
-              disabled={isRollingOver || connectionStatus === 'local'}
-              onClick={() => void handleRollover(KAB_KOTA_CODES)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
-            >
-              <span>Rollover Semua 5 Kab/Kota</span>
-            </button>
-          </div>
-        </div>
 
-        {saveErrorMsg && (
-          <div className="rounded-md border border-rose-200 bg-rose-50 px-4 py-3 flex items-center gap-2 text-xs text-rose-900">
-            <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />
-            <span>{saveErrorMsg}</span>
-          </div>
-        )}
-
-        {saveSuccessMsg && (
-          <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-xs text-emerald-900 font-medium">
-              <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-              <span>{saveSuccessMsg}</span>
+          {saveErrorMsg && (
+            <div className="mt-2.5 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 flex items-center gap-2 text-xs text-rose-900">
+              <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />
+              <span>{saveErrorMsg}</span>
             </div>
-            <div className="flex items-center gap-3 text-xs font-mono">
-              <span>
-                {targetRegion}: <strong>{formatSignedPct(results[targetRegion].umum.inflasi, 2)}</strong>
-              </span>
-              <span>
-                6100 Kalbar: <strong>{formatSignedPct(results['6100'].umum.inflasi, 2)}</strong>
-              </span>
-              <button
-                type="button"
-                onClick={() => onNavigateToLK(targetRegion)}
-                className="font-sans font-semibold text-emerald-800 underline hover:text-emerald-950"
-              >
-                Lihat LK {targetRegion}
-              </button>
+          )}
+
+          {saveSuccessMsg && (
+            <div className="mt-2.5 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs text-emerald-900 font-medium">
+                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                <span>{saveSuccessMsg}</span>
+              </div>
+              <div className="flex items-center gap-3 text-xs font-mono">
+                <span>
+                  {targetRegion}:{' '}
+                  <strong>{formatSignedPct(results[targetRegion].umum.inflasi, 2)}</strong>
+                </span>
+                <span>
+                  6100 Kalbar: <strong>{formatSignedPct(results['6100'].umum.inflasi, 2)}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onNavigateToLK(targetRegion)}
+                  className="font-sans font-semibold text-emerald-800 underline hover:text-emerald-950"
+                >
+                  Lihat LK {targetRegion}
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </section>
 
-      {/* Step 2: 3 Upload Cards (NK0/Pakom, NK Prev, RH Current) */}
-      <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* Card 1: Upload NK0 & Pakom */}
-        <div className="rounded-lg border border-slate-200 bg-white p-5 flex flex-col justify-between">
+      {/* 3-Column Horizontal Upload Grid */}
+      <section className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+        {/* Column 1: NK0 & Pakom */}
+        <div className="rounded-lg border border-slate-200 bg-white p-3.5 flex flex-col justify-between gap-2.5">
           <div>
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <span className="text-[11px] font-mono font-semibold text-indigo-700">
-                  MASTER WILAYAH · NK0=SBH2022
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <span className="text-[10.5px] font-mono font-semibold text-indigo-700 uppercase">
+                  1. Master Pakom · NK0=SBH2022
                 </span>
-                <h3 className="text-sm font-bold text-slate-900 mt-0.5">
+                <h3 className="text-xs font-bold text-slate-900 truncate">
                   Pakom & NK0 ({targetMeta.shortName})
                 </h3>
-                <p className="text-xs text-slate-500 mt-1">
-                  Cukup diunggah sekali saat setup/perubahan Pakom. Tersimpan permanen untuk{' '}
-                  <strong>{targetRegion}</strong> meskipun bulan berganti.
-                </p>
               </div>
-              <Layers className="h-5 w-5 text-indigo-600 shrink-0" />
+              <Layers className="h-4 w-4 text-indigo-600 shrink-0" />
             </div>
 
-            <label className="mt-4 flex flex-col items-center justify-center rounded-md border border-dashed border-slate-300 bg-slate-50/60 px-4 py-5 text-center cursor-pointer hover:border-indigo-500 hover:bg-indigo-50/40 transition-colors">
-              <Upload className="h-5 w-5 text-slate-400 mb-1.5" />
+            <label className="mt-2.5 flex flex-col items-center justify-center rounded-md border border-dashed border-slate-300 bg-slate-50/70 px-3 py-3.5 text-center cursor-pointer hover:border-indigo-500 hover:bg-indigo-50/40 transition-colors">
+              <Upload className="h-4 w-4 text-slate-400 mb-1" />
               <span className="text-xs font-semibold text-slate-800">
-                Upload / Perbarui File NK0 ({targetRegion})
+                Upload File NK0 ({targetRegion})
               </span>
-              <span className="text-[11px] text-slate-500 mt-0.5">
-                Mendukung file per kota maupun multi-wilayah (auto-filter {targetRegion})
+              <span className="text-[10.5px] text-slate-500">
+                .xlsx / .csv · auto-filter {targetRegion}
               </span>
               <input
                 type="file"
@@ -667,26 +723,28 @@ export const UpdateDataView: React.FC<UpdateDataViewProps> = ({
             </label>
 
             {nk0Error && (
-              <div className="mt-3 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 flex items-center gap-2">
-                <AlertTriangle className="h-4 w-4 shrink-0" />
-                <span>{nk0Error}</span>
+              <div className="mt-2 rounded border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-800 flex items-center gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{nk0Error}</span>
               </div>
             )}
 
             {nk0Mapping && (
-              <div className="mt-3 rounded-md border border-indigo-200 bg-indigo-50/70 px-3 py-2.5 text-xs text-slate-800 flex items-center justify-between gap-2">
+              <div className="mt-2 rounded border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-800 flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <p className="font-semibold truncate">{nk0Mapping.fileName}</p>
-                  <p className="text-[11px] text-slate-600 font-mono mt-0.5">
-                    Pakom: <strong>{nk0Mapping.matchedCount}</strong> · +
-                    {nk0Mapping.addedToPakomCount ?? 0} baru · -
-                    {nk0Mapping.removedFromPakomCount ?? 0} keluar
+                  <p className="text-[10.5px] text-slate-600 font-mono">
+                    <span className="text-emerald-600">●</span> {nk0Mapping.matchedCount} Pakom · +
+                    {nk0Mapping.addedToPakomCount ?? 0} / -{nk0Mapping.removedFromPakomCount ?? 0}
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setActivePreviewTab('NK0')}
-                  className="text-xs font-semibold text-indigo-800 underline shrink-0"
+                  onClick={() => {
+                    setActivePreviewTab('NK0');
+                    setDiffAccordionOpen(true);
+                  }}
+                  className="text-[11px] font-semibold text-indigo-700 hover:underline shrink-0"
                 >
                   Pratinjau
                 </button>
@@ -694,53 +752,43 @@ export const UpdateDataView: React.FC<UpdateDataViewProps> = ({
             )}
           </div>
 
-          <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+          <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => exportUploadTemplateWorkbook('NK0', results[targetRegion], period)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-indigo-300 bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-900 hover:bg-indigo-100 transition-colors"
+              className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
             >
-              <Download className="h-3.5 w-3.5" />
+              <Download className="h-3 w-3" />
               <span>Template NK0</span>
             </button>
-            {targetRegion === '6107' && (
-              <button
-                type="button"
-                onClick={() => void handleLoadSample('NK0')}
-                className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              >
-                Muat Contoh 6107
-              </button>
-            )}
+            <span className="text-[10.5px] text-slate-400 font-mono truncate">
+              {currentNk0Meta?.isCustom ? 'Tersimpan' : 'Opsional jika tetap'}
+            </span>
           </div>
         </div>
 
-        {/* Card 2: Upload NK Bulan Sebelumnya */}
-        <div className="rounded-lg border border-slate-200 bg-white p-5 flex flex-col justify-between">
+        {/* Column 2: NK Bulan Sebelumnya */}
+        <div className="rounded-lg border border-slate-200 bg-white p-3.5 flex flex-col justify-between gap-2.5">
           <div>
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <span className="text-[11px] font-mono font-semibold text-sky-700">
-                  UPDATE BULANAN 1 · NK ({prevMonthLabel.toUpperCase()})
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <span className="text-[10.5px] font-mono font-semibold text-sky-700 uppercase">
+                  2. Bulanan · NK ({prevMonthLabel})
                 </span>
-                <h3 className="text-sm font-bold text-slate-900 mt-0.5">
-                  Upload NK Bulan Sebelumnya ({targetMeta.shortName})
+                <h3 className="text-xs font-bold text-slate-900 truncate">
+                  NK Bulan Sebelumnya ({targetMeta.shortName})
                 </h3>
-                <p className="text-xs text-slate-500 mt-1">
-                  Membaca kolom <code className="font-mono bg-slate-100 px-1 rounded">NK</code> (termasuk NK {prevMonthLabel} / NK N-1). Otomatis menyaring baris{' '}
-                  <strong>{targetRegion}</strong> jika ada kolom Kode Kota.
-                </p>
               </div>
-              <FileSpreadsheet className="h-5 w-5 text-sky-600 shrink-0" />
+              <FileSpreadsheet className="h-4 w-4 text-sky-600 shrink-0" />
             </div>
 
-            <label className="mt-4 flex flex-col items-center justify-center rounded-md border border-dashed border-slate-300 bg-slate-50/60 px-4 py-5 text-center cursor-pointer hover:border-sky-500 hover:bg-sky-50/40 transition-colors">
-              <Upload className="h-5 w-5 text-slate-400 mb-1.5" />
+            <label className="mt-2.5 flex flex-col items-center justify-center rounded-md border border-dashed border-slate-300 bg-slate-50/70 px-3 py-3.5 text-center cursor-pointer hover:border-sky-500 hover:bg-sky-50/40 transition-colors">
+              <Upload className="h-4 w-4 text-slate-400 mb-1" />
               <span className="text-xs font-semibold text-slate-800">
-                Pilih file .xlsx / .csv (NK {prevMonthLabel})
+                Upload File NK ({prevMonthLabel})
               </span>
-              <span className="text-[11px] text-slate-500 mt-0.5">
-                Mendukung pemisah titik koma (;), koma (,), & multi-wilayah
+              <span className="text-[10.5px] text-slate-500">
+                .xlsx / .csv · kolom NK N-1
               </span>
               <input
                 type="file"
@@ -754,39 +802,42 @@ export const UpdateDataView: React.FC<UpdateDataViewProps> = ({
               />
             </label>
 
-            <label className="mt-3 inline-flex items-start gap-2 text-[11px] font-medium text-slate-700 cursor-pointer">
+            <label
+              className="mt-2 inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700 cursor-pointer"
+              title="Pakai NK0 tersimpan, atau hitung NK0=NK/IHK jika belum ada"
+            >
               <input
                 type="checkbox"
                 checked={syncPakomFromNk}
                 onChange={(e) => setSyncPakomFromNk(e.target.checked)}
-                className="mt-0.5 rounded border-slate-300"
+                className="rounded border-slate-300"
               />
-              <span>
-                Sinkronkan Pakom dari file NK ini (pakai NK0 tersimpan, atau hitung NK0=NK/IHK jika belum ada)
-              </span>
+              <span>Sinkronkan Pakom dari file NK ini</span>
             </label>
 
             {nkError && (
-              <div className="mt-3 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 flex items-center gap-2">
-                <AlertTriangle className="h-4 w-4 shrink-0" />
-                <span>{nkError}</span>
+              <div className="mt-2 rounded border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-800 flex items-center gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{nkError}</span>
               </div>
             )}
 
             {nkMapping && (
-              <div className="mt-3 rounded-md border border-sky-200 bg-sky-50/70 px-3 py-2.5 text-xs text-slate-800 flex items-center justify-between gap-2">
+              <div className="mt-2 rounded border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-800 flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <p className="font-semibold truncate">{nkMapping.fileName}</p>
-                  <p className="text-[11px] text-slate-600 font-mono mt-0.5">
-                    Cocok: <strong>{nkMapping.matchedCount}</strong>
-                    {nkMapping.filteredRegionCode && ` · Filter ${nkMapping.filteredRegionCode}`} ·
-                    Unmatched: <strong>{nkMapping.unmatchedCount}</strong>
+                  <p className="text-[10.5px] text-slate-600 font-mono">
+                    <span className="text-emerald-600">●</span> {nkMapping.matchedCount} cocok
+                    {nkMapping.unmatchedCount > 0 ? ` · ${nkMapping.unmatchedCount} skip` : ''}
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setActivePreviewTab('NK_PREV')}
-                  className="text-xs font-semibold text-sky-800 underline shrink-0"
+                  onClick={() => {
+                    setActivePreviewTab('NK_PREV');
+                    setDiffAccordionOpen(true);
+                  }}
+                  className="text-[11px] font-semibold text-sky-700 hover:underline shrink-0"
                 >
                   Pratinjau
                 </button>
@@ -794,52 +845,43 @@ export const UpdateDataView: React.FC<UpdateDataViewProps> = ({
             )}
           </div>
 
-          <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+          <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => exportUploadTemplateWorkbook('NK_PREV', results[targetRegion], period)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-sky-300 bg-sky-50 px-2.5 py-1 text-xs font-bold text-sky-900 hover:bg-sky-100 transition-colors"
+              className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
             >
-              <Download className="h-3.5 w-3.5" />
+              <Download className="h-3 w-3" />
               <span>Template NK</span>
             </button>
-            {targetRegion === '6107' && (
-              <button
-                type="button"
-                onClick={() => void handleLoadSample('NK_PREV')}
-                className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              >
-                Muat Contoh 6107
-              </button>
-            )}
+            <span className="text-[10.5px] text-slate-400 font-mono truncate">
+              {prevMonthLabel}
+            </span>
           </div>
         </div>
 
-        {/* Card 3: Upload RH Bulan Berjalan */}
-        <div className="rounded-lg border border-slate-200 bg-white p-5 flex flex-col justify-between">
+        {/* Column 3: RH Bulan Berjalan */}
+        <div className="rounded-lg border border-slate-200 bg-white p-3.5 flex flex-col justify-between gap-2.5">
           <div>
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <span className="text-[11px] font-mono font-semibold text-amber-700">
-                  UPDATE BULANAN 2 · RH ({currMonthLabel.toUpperCase()})
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <span className="text-[10.5px] font-mono font-semibold text-amber-700 uppercase">
+                  3. Bulanan · RH ({currMonthLabel})
                 </span>
-                <h3 className="text-sm font-bold text-slate-900 mt-0.5">
-                  Upload RH Bulan Berjalan ({targetMeta.shortName})
+                <h3 className="text-xs font-bold text-slate-900 truncate">
+                  RH Bulan Berjalan ({targetMeta.shortName})
                 </h3>
-                <p className="text-xs text-slate-500 mt-1">
-                  Membaca kolom <code className="font-mono bg-slate-100 px-1 rounded">RH</code> (termasuk RH {currMonthLabel} / RH N) dan menghitung ulang inflasi & andil {targetRegion}.
-                </p>
               </div>
-              <FileSpreadsheet className="h-5 w-5 text-amber-600 shrink-0" />
+              <FileSpreadsheet className="h-4 w-4 text-amber-600 shrink-0" />
             </div>
 
-            <label className="mt-4 flex flex-col items-center justify-center rounded-md border border-dashed border-slate-300 bg-slate-50/60 px-4 py-5 text-center cursor-pointer hover:border-amber-500 hover:bg-amber-50/40 transition-colors">
-              <Upload className="h-5 w-5 text-slate-400 mb-1.5" />
+            <label className="mt-2.5 flex flex-col items-center justify-center rounded-md border border-dashed border-slate-300 bg-slate-50/70 px-3 py-3.5 text-center cursor-pointer hover:border-amber-500 hover:bg-amber-50/40 transition-colors">
+              <Upload className="h-4 w-4 text-slate-400 mb-1" />
               <span className="text-xs font-semibold text-slate-800">
-                Pilih file .xlsx / .csv (RH {currMonthLabel})
+                Upload File RH ({currMonthLabel})
               </span>
-              <span className="text-[11px] text-slate-500 mt-0.5">
-                Normalisasi kode 6/7-digit & filter wilayah {targetRegion}
+              <span className="text-[10.5px] text-slate-500">
+                .xlsx / .csv · kolom RH N
               </span>
               <input
                 type="file"
@@ -853,160 +895,159 @@ export const UpdateDataView: React.FC<UpdateDataViewProps> = ({
               />
             </label>
 
-            {rhError && (
-              <div className="mt-3 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 flex items-center gap-2">
-                <AlertTriangle className="h-4 w-4 shrink-0" />
-                <span>{rhError}</span>
-              </div>
-            )}
-
-            {rhMapping && (
-              <div className="mt-3 rounded-md border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-xs text-slate-800 flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="font-semibold truncate">{rhMapping.fileName}</p>
-                  <p className="text-[11px] text-slate-600 font-mono mt-0.5">
-                    Cocok: <strong>{rhMapping.matchedCount}</strong>
-                    {(rhMapping.replacedEmptyCount ?? 0) > 0 && (
-                      <>
-                        {' '}
-                        · <strong>{rhMapping.replacedEmptyCount}</strong> → 100
-                      </>
-                    )}{' '}
-                    · Unmatched: <strong>{rhMapping.unmatchedCount}</strong>
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setActivePreviewTab('RH_CURRENT')}
-                  className="text-xs font-semibold text-amber-800 underline shrink-0"
-                >
-                  Pratinjau
-                </button>
-              </div>
-            )}
-
-            <div className="mt-3 space-y-1.5">
-              <label className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700 cursor-pointer">
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={fillEmptyRhWith100}
                   onChange={(e) => setFillEmptyRhWith100(e.target.checked)}
                   className="rounded border-slate-300"
                 />
-                <span>Otomatis isi sel RH kosong/0 = 100</span>
+                <span>Kosong/0 = 100</span>
               </label>
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={resetUnlistedRhTo100}
+                  onChange={(e) => setResetUnlistedRhTo100(e.target.checked)}
+                  className="rounded border-slate-300"
+                />
+                <span>Di luar file = 100</span>
+              </label>
+            </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={resetUnlistedRhTo100}
-                    onChange={(e) => setResetUnlistedRhTo100(e.target.checked)}
-                    className="rounded border-slate-300"
-                  />
-                  <span>Reset Pakom di luar file RH = 100</span>
-                </label>
+            {rhError && (
+              <div className="mt-2 rounded border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-800 flex items-center gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{rhError}</span>
+              </div>
+            )}
 
+            {rhMapping && (
+              <div className="mt-2 rounded border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-800 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="font-semibold truncate">{rhMapping.fileName}</p>
+                  <p className="text-[10.5px] text-slate-600 font-mono">
+                    <span className="text-emerald-600">●</span> {rhMapping.matchedCount} cocok
+                    {(rhMapping.replacedEmptyCount ?? 0) > 0
+                      ? ` · ${rhMapping.replacedEmptyCount}→100`
+                      : ''}
+                    {rhMapping.unmatchedCount > 0 ? ` · ${rhMapping.unmatchedCount} skip` : ''}
+                  </p>
+                </div>
                 <button
                   type="button"
-                  onClick={handleReplaceEmptyRhWith100}
-                  className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100 transition-colors"
+                  onClick={() => {
+                    setActivePreviewTab('RH_CURRENT');
+                    setDiffAccordionOpen(true);
+                  }}
+                  className="text-[11px] font-semibold text-amber-700 hover:underline shrink-0"
                 >
-                  Replace Kosong → 100
+                  Pratinjau
                 </button>
               </div>
-            </div>
+            )}
           </div>
 
-          <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+          <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
             <button
               type="button"
-              onClick={() => exportUploadTemplateWorkbook('RH_CURRENT', results[targetRegion], period)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-900 hover:bg-amber-100 transition-colors"
+              onClick={() =>
+                exportUploadTemplateWorkbook('RH_CURRENT', results[targetRegion], period)
+              }
+              className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
             >
-              <Download className="h-3.5 w-3.5" />
+              <Download className="h-3 w-3" />
               <span>Template RH</span>
             </button>
-            {targetRegion === '6107' && (
-              <button
-                type="button"
-                onClick={() => void handleLoadSample('RH_CURRENT')}
-                className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              >
-                Muat Contoh 6107
-              </button>
-            )}
+            <span className="text-[10.5px] text-slate-400 font-mono truncate">
+              {currMonthLabel}
+            </span>
           </div>
         </div>
       </section>
 
-      {/* Step 3: Mapping Validation Log & Diff Preview */}
-      {(nk0Mapping || nkMapping || rhMapping) && (
-        <section className="rounded-lg border border-slate-300 bg-white overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                Pratinjau & Validasi Hasil Mapping ({targetRegion} — {targetMeta.shortName})
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Periksa perubahan untuk periode <strong>{formatPeriodLabel(period)}</strong> sebelum menyimpan dan menghitung ulang Provinsi Kalimantan Barat (6100).
-              </p>
-            </div>
+      {/* Collapsible Diff Preview & Unmatched Log Accordion */}
+      {hasStagedUploads && (
+        <section className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+          <div className="px-4 py-2.5 bg-slate-50/80 flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setDiffAccordionOpen((v) => !v)}
+              className="flex items-center gap-2 text-left text-xs font-bold text-slate-900 hover:text-slate-700"
+            >
+              {diffAccordionOpen ? (
+                <ChevronUp className="h-4 w-4 text-slate-500 shrink-0" />
+              ) : (
+                <ChevronDown className="h-4 w-4 text-slate-500 shrink-0" />
+              )}
+              <span>
+                Pratinjau Selisih & Log Unmatched ({targetRegion} — {targetMeta.shortName})
+              </span>
+              {activeMapping && (
+                <span className="text-[11px] font-mono font-normal text-slate-500">
+                  · {previewChanges.length} perubahan
+                  {activeMapping.unmatchedCount > 0
+                    ? ` · ${activeMapping.unmatchedCount} unmatched`
+                    : ''}
+                </span>
+              )}
+            </button>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               {nk0Mapping && (
                 <button
                   type="button"
-                  onClick={() => setActivePreviewTab('NK0')}
-                  className={`rounded-md px-3 py-1.5 text-xs font-semibold border transition-colors ${
+                  onClick={() => {
+                    setActivePreviewTab('NK0');
+                    setDiffAccordionOpen(true);
+                  }}
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-semibold border transition-colors ${
                     activePreviewTab === 'NK0'
                       ? 'bg-slate-900 text-white border-slate-900'
                       : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
                   }`}
                 >
-                  Preview NK0 ({nk0Mapping.matchedCount})
+                  NK0 ({nk0Mapping.matchedCount})
                 </button>
               )}
               {nkMapping && (
                 <button
                   type="button"
-                  onClick={() => setActivePreviewTab('NK_PREV')}
-                  className={`rounded-md px-3 py-1.5 text-xs font-semibold border transition-colors ${
+                  onClick={() => {
+                    setActivePreviewTab('NK_PREV');
+                    setDiffAccordionOpen(true);
+                  }}
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-semibold border transition-colors ${
                     activePreviewTab === 'NK_PREV'
                       ? 'bg-slate-900 text-white border-slate-900'
                       : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
                   }`}
                 >
-                  Preview NK ({nkMapping.matchedCount})
+                  NK ({nkMapping.matchedCount})
                 </button>
               )}
               {rhMapping && (
                 <button
                   type="button"
-                  onClick={() => setActivePreviewTab('RH_CURRENT')}
-                  className={`rounded-md px-3 py-1.5 text-xs font-semibold border transition-colors ${
+                  onClick={() => {
+                    setActivePreviewTab('RH_CURRENT');
+                    setDiffAccordionOpen(true);
+                  }}
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-semibold border transition-colors ${
                     activePreviewTab === 'RH_CURRENT'
                       ? 'bg-slate-900 text-white border-slate-900'
                       : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
                   }`}
                 >
-                  Preview RH ({rhMapping.matchedCount})
-                </button>
-              )}
-              {activePreviewTab === 'RH_CURRENT' && (
-                <button
-                  type="button"
-                  onClick={handleReplaceEmptyRhWith100}
-                  className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100 transition-colors"
-                >
-                  Replace Kosong → 100
+                  RH ({rhMapping.matchedCount})
                 </button>
               )}
               <button
                 type="button"
                 disabled={isSaving}
                 onClick={() => void handleSaveUpdates()}
-                className="inline-flex items-center gap-1.5 rounded-md bg-sky-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-60 transition-colors"
+                className="inline-flex items-center gap-1.5 rounded-md bg-sky-700 px-3 py-1 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-60 transition-colors"
               >
                 {isSaving ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1018,39 +1059,39 @@ export const UpdateDataView: React.FC<UpdateDataViewProps> = ({
             </div>
           </div>
 
-          {activeMapping && (
-            <div className="p-5 space-y-4">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="rounded-md border border-slate-200 p-3">
-                  <span className="text-[11px] text-slate-500 block">Header Terdeteksi</span>
-                  <span className="text-sm font-mono font-bold text-slate-900">
+          {diffAccordionOpen && activeMapping && (
+            <div className="p-4 border-t border-slate-200 space-y-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div className="rounded-md border border-slate-200 px-3 py-2">
+                  <span className="text-[10.5px] text-slate-500 block">Header Terdeteksi</span>
+                  <span className="text-xs font-mono font-bold text-slate-900">
                     Baris ke-{activeMapping.detectedHeaderRow}
                   </span>
                 </div>
-                <div className="rounded-md border border-slate-200 p-3">
-                  <span className="text-[11px] text-slate-500 block">Total Baris Komoditas</span>
-                  <span className="text-sm font-mono font-bold text-slate-900">
+                <div className="rounded-md border border-slate-200 px-3 py-2">
+                  <span className="text-[10.5px] text-slate-500 block">Total Baris</span>
+                  <span className="text-xs font-mono font-bold text-slate-900">
                     {activeMapping.totalParsedRows}
                     {activeMapping.filteredRegionCode ? ` (${activeMapping.filteredRegionCode})` : ''}
                   </span>
                 </div>
-                <div className="rounded-md border border-emerald-200 bg-emerald-50/50 p-3">
-                  <span className="text-[11px] text-emerald-700 block">
+                <div className="rounded-md border border-slate-200 px-3 py-2">
+                  <span className="text-[10.5px] text-slate-500 block">
                     {activeMapping.kind === 'NK0' || activeMapping.pakomCodes
                       ? 'Komoditas Pakom'
                       : 'Berhasil Di-mapping'}
                   </span>
-                  <span className="text-sm font-mono font-bold text-emerald-800">
-                    {activeMapping.matchedCount} komoditas
+                  <span className="text-xs font-mono font-bold text-emerald-700">
+                    ● {activeMapping.matchedCount} komoditas
                   </span>
                 </div>
-                <div className="rounded-md border border-slate-200 p-3">
-                  <span className="text-[11px] text-slate-500 block">
+                <div className="rounded-md border border-slate-200 px-3 py-2">
+                  <span className="text-[10.5px] text-slate-500 block">
                     {activeMapping.kind === 'NK0' || activeMapping.pakomCodes
                       ? 'Perubahan Pakom'
                       : 'Tidak Cocok (Unmatched)'}
                   </span>
-                  <span className="text-sm font-mono font-bold text-slate-800">
+                  <span className="text-xs font-mono font-bold text-slate-800">
                     {activeMapping.kind === 'NK0' || activeMapping.pakomCodes
                       ? `+${activeMapping.addedToPakomCount ?? 0} / -${activeMapping.removedFromPakomCount ?? 0}`
                       : `${activeMapping.unmatchedCount} baris`}
@@ -1059,20 +1100,24 @@ export const UpdateDataView: React.FC<UpdateDataViewProps> = ({
               </div>
 
               {activeMapping.unmatchedCount > 0 && (
-                <div className="rounded-md border border-amber-200 bg-amber-50/60 p-3">
+                <div className="rounded-md border border-amber-200 bg-amber-50/50 p-2.5">
                   <button
                     type="button"
                     onClick={() => setShowUnmatched((v) => !v)}
                     className="w-full flex items-center justify-between text-xs font-semibold text-amber-900"
                   >
                     <span className="flex items-center gap-1.5">
-                      <AlertTriangle className="h-4 w-4 text-amber-600" />
+                      <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
                       {activeMapping.unmatchedCount} baris dilewati/unmatched — lihat detail
                     </span>
-                    {showUnmatched ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                    {showUnmatched ? (
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    )}
                   </button>
                   {showUnmatched && (
-                    <div className="mt-2 max-h-40 overflow-y-auto border-t border-amber-200 pt-2 space-y-1 text-xs font-mono">
+                    <div className="mt-2 max-h-36 overflow-y-auto border-t border-amber-200 pt-2 space-y-1 text-[11px] font-mono">
                       {activeMapping.unmatchedRows.map((u, idx) => (
                         <div key={idx} className="flex justify-between gap-4 text-amber-950">
                           <span>
@@ -1094,14 +1139,16 @@ export const UpdateDataView: React.FC<UpdateDataViewProps> = ({
                     onChange={(e) => setShowOnlyChanged(e.target.checked)}
                     className="rounded border-slate-300"
                   />
-                  <span>Tampilkan hanya baris dengan perubahan nilai/pakom ({previewChanges.length})</span>
+                  <span>
+                    Tampilkan hanya baris dengan perubahan ({previewChanges.length})
+                  </span>
                 </label>
-                <span className="text-[11px] font-mono text-slate-500">
-                  File: {activeMapping.fileName}
+                <span className="text-[11px] font-mono text-slate-500 truncate max-w-[260px]">
+                  {activeMapping.fileName}
                 </span>
               </div>
 
-              <div className="overflow-y-auto overflow-x-hidden max-h-72 border border-slate-200 rounded-md">
+              <div className="overflow-y-auto overflow-x-hidden max-h-64 border border-slate-200 rounded-md">
                 <table className="w-full table-fixed text-left border-collapse text-[11px]">
                   <colgroup>
                     <col className="w-[11%]" />
@@ -1174,7 +1221,10 @@ export const UpdateDataView: React.FC<UpdateDataViewProps> = ({
                       previewChanges.slice(0, 120).map((c) => (
                         <tr key={`${c.kode}-${c.pakomStatus ?? ''}`} className="hover:bg-slate-50">
                           <td className="py-1.5 px-2.5 font-mono text-slate-500 truncate">{c.kode}</td>
-                          <td className="py-1.5 px-2.5 font-medium text-slate-800 truncate" title={c.nama}>
+                          <td
+                            className="py-1.5 px-2.5 font-medium text-slate-800 truncate"
+                            title={c.nama}
+                          >
                             {c.nama}
                           </td>
                           <td className="py-1.5 px-2.5 font-mono text-[10.5px] truncate">
@@ -1229,56 +1279,78 @@ export const UpdateDataView: React.FC<UpdateDataViewProps> = ({
         </section>
       )}
 
-      {/* Update History Log */}
+      {/* Collapsible Update History Log */}
       <section className="rounded-lg border border-slate-200 bg-white overflow-hidden">
-        <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => setHistoryOpen((v) => !v)}
+          className="w-full px-4 py-2.5 flex items-center justify-between text-left hover:bg-slate-50/70 transition-colors"
+        >
+          <span className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
             <History className="h-3.5 w-3.5 text-slate-500" />
             <span>
               Riwayat Pembaruan Database {connectionStatus === 'local' ? 'Lokal' : 'Supabase'}
             </span>
-          </h3>
-          <span className="text-[11px] font-mono text-slate-500">{history.length} entri</span>
-        </div>
-        {history.length === 0 ? (
-          <div className="p-6 text-center text-xs text-slate-500">
-            Belum ada unggahan pembaruan pada periode ini. Unggah file NK0/NK/RH di atas sesuai wilayah pada filter atas.
-          </div>
-        ) : (
-          <div className="divide-y divide-slate-100 text-xs">
-            {history.map((h) => {
-              const kindLabel =
-                h.kind === 'NK0'
-                  ? 'NK0 & Pakom'
-                  : h.kind === 'NK_PREV'
-                  ? 'NK (N-1)'
-                  : h.kind === 'RH_CURRENT'
-                  ? 'RH (N)'
-                  : h.kind === 'ROLLOVER'
-                  ? 'Rollover'
-                  : h.kind === 'RESPONDEN_SYNC'
-                  ? 'Sync Responden'
-                  : 'Edit Inline';
-              return (
-                <div key={h.id} className="px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-3">
-                    <span className="font-mono font-semibold text-slate-900">{h.regionCode}</span>
-                    <span className="font-mono text-[11px] text-slate-600">{kindLabel}</span>
-                    <span className="font-medium text-slate-800">{h.fileName}</span>
-                  </div>
-                  <div className="flex items-center gap-4 font-mono text-[11px] text-slate-600">
-                    <span>{formatPeriodLabel(h.period)}</span>
-                    <span className="text-emerald-700">{h.matchedCount} matched</span>
-                    {h.unmatchedCount > 0 && (
-                      <span className="text-amber-700">{h.unmatchedCount} unmatched</span>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+          </span>
+          <span className="inline-flex items-center gap-2 text-[11px] font-mono text-slate-500">
+            <span>{history.length} entri</span>
+            {historyOpen ? (
+              <ChevronUp className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" />
+            )}
+          </span>
+        </button>
+
+        {historyOpen && (
+          <div className="border-t border-slate-200">
+            {history.length === 0 ? (
+              <div className="p-5 text-center text-xs text-slate-500">
+                Belum ada unggahan pembaruan pada periode ini.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 text-xs max-h-60 overflow-y-auto">
+                {history.map((h) => {
+                  const kindLabel =
+                    h.kind === 'NK0'
+                      ? 'NK0 & Pakom'
+                      : h.kind === 'NK_PREV'
+                      ? 'NK (N-1)'
+                      : h.kind === 'RH_CURRENT'
+                      ? 'RH (N)'
+                      : h.kind === 'ROLLOVER'
+                      ? 'Rollover'
+                      : h.kind === 'RESPONDEN_SYNC'
+                      ? 'Sync Responden'
+                      : 'Edit Inline';
+                  return (
+                    <div
+                      key={h.id}
+                      className="px-4 py-2 flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="font-mono font-semibold text-slate-900">
+                          {h.regionCode}
+                        </span>
+                        <span className="font-mono text-[11px] text-slate-600">{kindLabel}</span>
+                        <span className="font-medium text-slate-800 truncate">{h.fileName}</span>
+                      </div>
+                      <div className="flex items-center gap-3 font-mono text-[11px] text-slate-600">
+                        <span>{formatPeriodLabel(h.period)}</span>
+                        <span className="text-emerald-700">{h.matchedCount} matched</span>
+                        {h.unmatchedCount > 0 && (
+                          <span className="text-amber-700">{h.unmatchedCount} unmatched</span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </section>
     </div>
   );
 };
+

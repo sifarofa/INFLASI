@@ -1,12 +1,15 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowDownRight,
   ArrowUp,
   ArrowUpDown,
   ArrowUpRight,
+  Check,
+  Columns3,
   Download,
-  Search,
+  ExternalLink,
+  RotateCcw,
 } from 'lucide-react';
 import type {
   AdminRole,
@@ -25,6 +28,8 @@ import {
 } from '../data/regions';
 import { formatIndex, formatNumber, formatSignedPct } from '../utils/formatters';
 import { exportTabelJejerWorkbook, type JejerMetricExport } from '../utils/excelExporter';
+import { useTableSort } from '../hooks/useTableSort';
+import { CompactToolbar } from './ui/CompactToolbar';
 
 interface DashboardViewProps {
   results: Record<RegionCode, RegionLKResult>;
@@ -41,7 +46,23 @@ type DirectionFilter = 'ALL' | 'MOVED' | 'POSITIVE' | 'NEGATIVE';
 type LevelView = 'COMMODITY' | 'KELOMPOK' | 'SUBKELOMPOK';
 type ProvinsiSortKey = 'CODE' | 'NAMA' | 'ARAH' | RegionCode;
 type KabKotaSortKey = 'CODE' | 'NAMA' | 'ANDIL' | 'ANDIL_BPS' | 'INFLASI' | 'RH' | 'IHK' | 'ARAH';
-type SortDir = 'asc' | 'desc';
+
+const METRIC_OPTIONS: Array<{ id: JejerMetricExport; label: string; title: string }> = [
+  { id: 'andil', label: 'Andil %', title: 'Andil Inflasi (%)' },
+  { id: 'andilBps', label: 'bps', title: 'Andil Inflasi (bps / ×100)' },
+  { id: 'inflasi', label: 'Inf %', title: 'Inflasi MtM (%)' },
+  { id: 'rh', label: 'RH', title: 'Relatif Harga (RH)' },
+  { id: 'ihk', label: 'IHK', title: 'Indeks Harga Konsumen (IHK)' },
+];
+
+const SHORT_REGION_LABEL: Record<RegionCode, string> = {
+  '6100': 'Kalbar',
+  '6106': 'Ketapang',
+  '6107': 'Sintang',
+  '6111': 'KKU',
+  '6171': 'Pontianak',
+  '6172': 'Singkawang',
+};
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   results,
@@ -61,12 +82,39 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [kelompokFilter, setKelompokFilter] = useState<string>('ALL');
   const [directionFilter, setDirectionFilter] = useState<DirectionFilter>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [visibleRegions, setVisibleRegions] = useState<RegionCode[]>(JEJER_COLUMN_ORDER);
+  const [regionFilterOpen, setRegionFilterOpen] = useState(false);
+  const regionDropdownRef = useRef<HTMLDivElement>(null);
 
-  const [provSortKey, setProvSortKey] = useState<ProvinsiSortKey>('6100');
-  const [provSortDir, setProvSortDir] = useState<SortDir>('desc');
+  const provSort = useTableSort<ProvinsiSortKey>({
+    initialKey: '6100',
+    initialDir: 'desc',
+    ascByDefaultKeys: ['CODE', 'NAMA'],
+  });
 
-  const [kabSortKey, setKabSortKey] = useState<KabKotaSortKey>('ANDIL');
-  const [kabSortDir, setKabSortDir] = useState<SortDir>('desc');
+  const kabSort = useTableSort<KabKotaSortKey>({
+    initialKey: 'ANDIL',
+    initialDir: 'desc',
+    ascByDefaultKeys: ['CODE', 'NAMA'],
+  });
+
+  useEffect(() => {
+    if (!regionFilterOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (regionDropdownRef.current && !regionDropdownRef.current.contains(e.target as Node)) {
+        setRegionFilterOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setRegionFilterOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [regionFilterOpen]);
 
   const currMonth = getCurrentMonthLabel(period);
   const periodShort = `${currMonth.slice(0, 3)} ${period.year}`;
@@ -80,6 +128,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const umumRow = useMemo(() => jejerRows.find((r) => r.flag === 0), [jejerRows]);
 
+  const activeRegionColumns = useMemo(
+    () => JEJER_COLUMN_ORDER.filter((code) => visibleRegions.includes(code)),
+    [visibleRegions]
+  );
+
+  const toggleRegionColumn = (code: RegionCode) => {
+    setVisibleRegions((prev) => {
+      if (prev.includes(code)) {
+        if (prev.length === 1) return prev;
+        return prev.filter((c) => c !== code);
+      }
+      return JEJER_COLUMN_ORDER.filter((c) => c === code || prev.includes(c));
+    });
+  };
+
   const getNumericVal = (row: TabelJejerRow, rCode: RegionCode): number | null => {
     const cell = row.cells[rCode];
     if (!cell || !cell.inPakom) return null;
@@ -90,7 +153,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return cell.ihkCurrent ?? 0;
   };
 
-  // Provinsi: full 6-region Tabel Jejer filtering & sorting across all 9 columns
+  // Provinsi: full 6-region Tabel Jejer filtering & sorting
   const provinsiRows = useMemo(() => {
     if (!isProvinsi) return [];
     const targetFlag: HierarchyFlag =
@@ -106,7 +169,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         if (!hitKode && !hitNama) return false;
       }
       if (directionFilter !== 'ALL') {
-        const hasMovement = JEJER_COLUMN_ORDER.some((c) => {
+        const hasMovement = activeRegionColumns.some((c) => {
           const cell = row.cells[c];
           return cell.inPakom && Math.abs(cell.andilInflasi ?? 0) > 0.000001;
         });
@@ -119,30 +182,30 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     });
 
     return filtered.sort((a, b) => {
-      if (provSortKey === 'CODE') {
-        return provSortDir === 'asc'
+      if (provSort.sortKey === 'CODE') {
+        return provSort.sortDir === 'asc'
           ? a.kode.localeCompare(b.kode)
           : b.kode.localeCompare(a.kode);
       }
-      if (provSortKey === 'NAMA') {
-        return provSortDir === 'asc'
+      if (provSort.sortKey === 'NAMA') {
+        return provSort.sortDir === 'asc'
           ? a.nama.localeCompare(b.nama)
           : b.nama.localeCompare(a.nama);
       }
-      if (provSortKey === 'ARAH') {
+      if (provSort.sortKey === 'ARAH') {
         const scoreA = a.upCount - a.downCount;
         const scoreB = b.upCount - b.downCount;
         if (scoreA !== scoreB) {
-          return provSortDir === 'desc' ? scoreB - scoreA : scoreA - scoreB;
+          return provSort.sortDir === 'desc' ? scoreB - scoreA : scoreA - scoreB;
         }
         return a.kode.localeCompare(b.kode);
       }
-      const va = getNumericVal(a, provSortKey);
-      const vb = getNumericVal(b, provSortKey);
+      const va = getNumericVal(a, provSort.sortKey);
+      const vb = getNumericVal(b, provSort.sortKey);
       if (va === null && vb === null) return a.kode.localeCompare(b.kode);
       if (va === null) return 1;
       if (vb === null) return -1;
-      return provSortDir === 'desc' ? vb - va : va - vb;
+      return provSort.sortDir === 'desc' ? vb - va : va - vb;
     });
   }, [
     isProvinsi,
@@ -151,12 +214,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     kelompokFilter,
     searchQuery,
     directionFilter,
-    provSortKey,
-    provSortDir,
+    activeRegionColumns,
+    provSort.sortKey,
+    provSort.sortDir,
     metric,
   ]);
 
-  // Kab/Kota: strictly scoped single-region rows with all 8 columns sortable
+  // Kab/Kota: strictly scoped single-region rows
   const kabKotaRows = useMemo(() => {
     if (isProvinsi) return [];
     const targetFlag: HierarchyFlag =
@@ -184,27 +248,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     });
 
     return [...filtered].sort((a, b) => {
-      if (kabSortKey === 'CODE') {
-        return kabSortDir === 'asc'
+      if (kabSort.sortKey === 'CODE') {
+        return kabSort.sortDir === 'asc'
           ? a.kode.localeCompare(b.kode)
           : b.kode.localeCompare(a.kode);
       }
-      if (kabSortKey === 'NAMA') {
-        return kabSortDir === 'asc'
+      if (kabSort.sortKey === 'NAMA') {
+        return kabSort.sortDir === 'asc'
           ? a.nama.localeCompare(b.nama)
           : b.nama.localeCompare(a.nama);
       }
       const getVal = (r: typeof a): number => {
-        if (kabSortKey === 'ANDIL') return r.andilInflasi;
-        if (kabSortKey === 'ANDIL_BPS') return r.andilInflasi * 100;
-        if (kabSortKey === 'INFLASI' || kabSortKey === 'ARAH') return r.inflasi;
-        if (kabSortKey === 'RH') return r.rhCurrent;
+        if (kabSort.sortKey === 'ANDIL') return r.andilInflasi;
+        if (kabSort.sortKey === 'ANDIL_BPS') return r.andilInflasi * 100;
+        if (kabSort.sortKey === 'INFLASI' || kabSort.sortKey === 'ARAH') return r.inflasi;
+        if (kabSort.sortKey === 'RH') return r.rhCurrent;
         return r.ihkCurrent;
       };
       const va = getVal(a);
       const vb = getVal(b);
       if (va === vb) return a.kode.localeCompare(b.kode);
-      return kabSortDir === 'desc' ? vb - va : va - vb;
+      return kabSort.sortDir === 'desc' ? vb - va : va - vb;
     });
   }, [
     isProvinsi,
@@ -213,39 +277,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     kelompokFilter,
     searchQuery,
     directionFilter,
-    kabSortKey,
-    kabSortDir,
+    kabSort.sortKey,
+    kabSort.sortDir,
   ]);
 
-  const toggleProvSort = (key: ProvinsiSortKey) => {
-    if (provSortKey === key) {
-      setProvSortDir((d) => (d === 'desc' ? 'asc' : 'desc'));
-    } else {
-      setProvSortKey(key);
-      setProvSortDir(key === 'CODE' || key === 'NAMA' ? 'asc' : 'desc');
-    }
-  };
-
-  const toggleKabSort = (key: KabKotaSortKey) => {
-    if (kabSortKey === key) {
-      setKabSortDir((d) => (d === 'desc' ? 'asc' : 'desc'));
-    } else {
-      setKabSortKey(key);
-      setKabSortDir(key === 'CODE' || key === 'NAMA' ? 'asc' : 'desc');
-    }
-  };
-
-  const renderSortIcon = (active: boolean, dir: SortDir, dark = false) => {
+  const renderSortIcon = (active: boolean, dir: 'asc' | 'desc', dark = false) => {
     if (!active) {
-      return <ArrowUpDown className={`h-3.5 w-3.5 shrink-0 ${dark ? 'opacity-45' : 'opacity-35'}`} />;
+      return <ArrowUpDown className={`h-3 w-3 shrink-0 ${dark ? 'opacity-45' : 'opacity-35'}`} />;
     }
-    const cls = `h-3.5 w-3.5 shrink-0 ${dark ? 'text-sky-300' : 'text-slate-900'}`;
+    const cls = `h-3 w-3 shrink-0 ${dark ? 'text-sky-300' : 'text-slate-900'}`;
     return dir === 'asc' ? <ArrowUp className={cls} /> : <ArrowDown className={cls} />;
   };
 
   const metricGroupTitle: Record<JejerMetricExport, string> = {
     andil: `Andil Inflasi (%) — ${periodShort}`,
-    andilBps: `Andil Inflasi (bps / ×100) — ${periodShort}`,
+    andilBps: `Andil Inflasi (bps) — ${periodShort}`,
     inflasi: `Inflasi MtM (%) — ${periodShort}`,
     rh: `Relatif Harga (RH) — ${periodShort}`,
     ihk: `Indeks Harga Konsumen (IHK) — ${periodShort}`,
@@ -263,18 +309,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const baseBg = isKalbarCol ? 'bg-slate-50 font-bold' : '';
     if (val === null) return `text-slate-400 ${baseBg}`;
     if (metric === 'rh') {
-      if (val > 100.001) return 'text-rose-700 font-semibold';
-      if (val < 99.999) return 'text-emerald-700 font-semibold';
+      if (val > 100.001) return `text-rose-700 font-semibold ${baseBg}`;
+      if (val < 99.999) return `text-emerald-700 font-semibold ${baseBg}`;
       return `text-slate-600 ${baseBg}`;
     }
     if (metric === 'ihk') return `text-slate-900 font-medium ${baseBg}`;
     const tol = metric === 'andil' ? 0.00005 : 0.0001;
-    if (val > tol) {
-      return `text-rose-700 ${isKalbarCol ? 'bg-rose-50/70 font-bold' : 'font-semibold'}`;
-    }
-    if (val < -tol) {
-      return `text-emerald-700 ${isKalbarCol ? 'bg-emerald-50/70 font-bold' : 'font-semibold'}`;
-    }
+    if (val > tol) return `text-rose-700 ${isKalbarCol ? 'bg-slate-50 font-bold' : 'font-semibold'}`;
+    if (val < -tol) return `text-emerald-700 ${isKalbarCol ? 'bg-slate-50 font-bold' : 'font-semibold'}`;
     return `text-slate-400 ${baseBg}`;
   };
 
@@ -285,10 +327,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   );
 
   return (
-    <div className="space-y-6">
-      {/* KPI Strip */}
+    <div className="space-y-4">
+      {/* Compact KPI Strip */}
       {isProvinsi ? (
-        <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
+        <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
           {cardOrder.map((code) => {
             const reg = REGIONS.find((r) => r.code === code)!;
             const res = results[code];
@@ -302,8 +344,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 onDoubleClick={() => onNavigateToLK(code)}
                 role="button"
                 tabIndex={0}
+                title="Klik untuk pilih wilayah · Klik ganda untuk buka Lembar Kerja"
                 onKeyDown={(e) => e.key === 'Enter' && onSelectRegion(code)}
-                className={`rounded-lg border p-4 transition-colors cursor-pointer flex flex-col justify-between ${
+                className={`rounded-lg border px-3.5 py-2.5 transition-colors cursor-pointer flex flex-col justify-between ${
                   isProv
                     ? 'bg-slate-900 text-white border-slate-900'
                     : isSelected
@@ -313,27 +356,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               >
                 <div className="flex items-center justify-between gap-2">
                   <span
-                    className={`text-xs font-mono font-bold tracking-tight ${
+                    className={`text-[11px] font-mono font-bold ${
                       isProv ? 'text-slate-300' : 'text-slate-500'
                     }`}
                   >
-                    {reg.code}
+                    {reg.code} · {reg.shortName}
                   </span>
                   {res.umum.inflasi >= 0 ? (
                     <ArrowUpRight
-                      className={`h-4 w-4 ${isProv ? 'text-rose-400' : 'text-rose-600'}`}
+                      className={`h-3.5 w-3.5 shrink-0 ${isProv ? 'text-rose-400' : 'text-rose-600'}`}
                     />
                   ) : (
                     <ArrowDownRight
-                      className={`h-4 w-4 ${isProv ? 'text-emerald-400' : 'text-emerald-600'}`}
+                      className={`h-3.5 w-3.5 shrink-0 ${isProv ? 'text-emerald-400' : 'text-emerald-600'}`}
                     />
                   )}
                 </div>
 
-                <p className="mt-1 text-sm font-bold tracking-tight truncate">{reg.shortName}</p>
-
                 <p
-                  className={`mt-2.5 text-2xl font-extrabold font-mono tabular-nums tracking-tight ${
+                  className={`mt-1.5 text-xl font-extrabold font-mono tabular-nums tracking-tight ${
                     isProv
                       ? res.umum.inflasi >= 0
                         ? 'text-rose-300'
@@ -349,8 +390,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </p>
 
                 <div
-                  className={`mt-3 pt-2.5 border-t flex items-center justify-between text-[11px] font-mono font-medium tabular-nums ${
-                    isProv ? 'border-slate-700 text-slate-300' : 'border-slate-100 text-slate-600'
+                  className={`mt-1.5 pt-1.5 border-t flex items-center justify-between text-[10.5px] font-mono tabular-nums ${
+                    isProv ? 'border-slate-700 text-slate-300' : 'border-slate-100 text-slate-500'
                   }`}
                 >
                   <span>IHK {formatIndex(res.umum.ihkCurrent, 2)}</span>
@@ -361,290 +402,288 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           })}
         </section>
       ) : (
-        <section className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-          <div className="rounded-lg border border-slate-900 bg-slate-900 text-white p-4">
-            <span className="text-xs font-mono font-semibold text-slate-300">
+        <section className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <div className="rounded-lg border border-slate-900 bg-slate-900 text-white px-4 py-3">
+            <span className="text-[11px] font-mono font-semibold text-slate-300">
               {regionMeta.code} · {regionMeta.name}
             </span>
             <p
-              className={`mt-2 text-2xl font-extrabold font-mono tabular-nums ${
+              className={`mt-1 text-xl font-extrabold font-mono tabular-nums ${
                 scopedResult.umum.inflasi >= 0 ? 'text-rose-300' : 'text-emerald-300'
               }`}
             >
               {formatSignedPct(scopedResult.umum.inflasi, 3)}
             </p>
-            <p className="mt-1 text-xs font-medium text-slate-300">
-              Inflasi MtM ({periodShort})
-            </p>
+            <p className="mt-0.5 text-[11px] text-slate-300">Inflasi MtM ({periodShort})</p>
           </div>
 
-          <div className="rounded-lg border border-slate-200 bg-white p-4">
-            <span className="text-xs font-semibold text-slate-500">IHK Berjalan</span>
-            <p className="mt-2 text-2xl font-extrabold font-mono tabular-nums text-slate-900">
+          <div className="rounded-lg border border-slate-200 bg-white px-4 py-3">
+            <span className="text-[11px] font-semibold text-slate-500">IHK Berjalan</span>
+            <p className="mt-1 text-xl font-extrabold font-mono tabular-nums text-slate-900">
               {formatIndex(scopedResult.umum.ihkCurrent, 2)}
             </p>
-            <p className="mt-1 text-xs font-mono text-slate-500">
+            <p className="mt-0.5 text-[11px] font-mono text-slate-500">
               Bulan lalu {formatIndex(scopedResult.umum.ihkPrev, 2)}
             </p>
           </div>
 
-          <div className="rounded-lg border border-slate-200 bg-white p-4">
-            <span className="text-xs font-semibold text-slate-500">Pakom Aktif</span>
-            <p className="mt-2 text-2xl font-extrabold font-mono tabular-nums text-slate-900">
+          <div className="rounded-lg border border-slate-200 bg-white px-4 py-3">
+            <span className="text-[11px] font-semibold text-slate-500">Pakom Aktif</span>
+            <p className="mt-1 text-xl font-extrabold font-mono tabular-nums text-slate-900">
               {scopedResult.pakomCount}
             </p>
-            <p className="mt-1 text-xs font-medium text-slate-500">Komoditas terpantau</p>
+            <p className="mt-0.5 text-[11px] text-slate-500">Komoditas terpantau</p>
           </div>
 
-          <div className="rounded-lg border border-slate-200 bg-white p-4">
-            <span className="text-xs font-semibold text-slate-500">Komoditas Bergejolak</span>
-            <p className="mt-2 text-2xl font-extrabold font-mono tabular-nums text-slate-900">
+          <div className="rounded-lg border border-slate-200 bg-white px-4 py-3">
+            <span className="text-[11px] font-semibold text-slate-500">Komoditas Bergejolak</span>
+            <p className="mt-1 text-xl font-extrabold font-mono tabular-nums text-slate-900">
               {kabMovedCount}
             </p>
-            <p className="mt-1 text-xs font-medium text-slate-500">
-              Mengalami perubahan harga bulan ini
-            </p>
+            <p className="mt-0.5 text-[11px] text-slate-500">Berubah harga bulan ini</p>
           </div>
         </section>
       )}
 
-      {/* Main Comparison Table */}
+      {/* Main Comparison Table Card */}
       <section className="rounded-lg border border-slate-200 bg-white overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 space-y-4">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-extrabold tracking-tight text-slate-900">
-                {isProvinsi
-                  ? 'Tabel Jejer Perbandingan Lintas Wilayah'
-                  : `Ringkasan Inflasi Komoditas — ${regionMeta.name}`}
-              </h2>
-              <p className="text-xs font-medium text-slate-500 mt-0.5">
-                {isProvinsi
-                  ? `${formatPeriodLabel(period)} · 5 Kab/Kota & Agregasi Kalbar (6100) · Tanda - menandakan di luar pakom`
-                  : `${formatPeriodLabel(period)} · Kode Wilayah ${regionMeta.code}`}
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => onNavigateToLK(targetRegion)}
-                className="rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap"
-              >
-                Buka LK {targetRegion}
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  exportTabelJejerWorkbook(
-                    jejerRows,
-                    period,
-                    metric,
-                    isProvinsi ? undefined : allowedRegion
-                  )
-                }
-                className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-800 transition-colors whitespace-nowrap"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span>Export Excel</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Filter Row */}
-          <div className="flex flex-wrap items-end gap-3 pt-3 border-t border-slate-100">
-            {isProvinsi && (
-              <div>
-                <label
-                  htmlFor="jejer-metric"
-                  className="block text-xs font-bold text-slate-700 mb-1"
+        <CompactToolbar
+          title={isProvinsi ? 'Tabel Jejer Lintas Wilayah' : `Ringkasan Komoditas — ${regionMeta.shortName}`}
+          subtitle={formatPeriodLabel(period)}
+          tooltip={
+            isProvinsi
+              ? 'Tanda (-) menandakan komoditas berada di luar Pakom wilayah tersebut. Klik header kolom untuk mengurutkan, atau pilih kolom wilayah melalui tombol Wilayah.'
+              : `Data ringkasan IHK & andil komoditas untuk ${regionMeta.name}. Klik header kolom untuk mengurutkan.`
+          }
+          filters={
+            <>
+              {isProvinsi && (
+                <div
+                  className="inline-flex items-center rounded-md border border-slate-200 bg-slate-100 p-0.5 h-8"
+                  role="group"
+                  aria-label="Pilih metrik tabel jejer"
                 >
-                  Metrik
-                </label>
-                <select
-                  id="jejer-metric"
-                  value={metric}
-                  onChange={(e) => setMetric(e.target.value as JejerMetricExport)}
-                  className="h-9 rounded-md border border-slate-300 bg-white px-3 text-xs font-bold text-slate-900 focus:border-slate-900 focus:outline-none"
-                >
-                  <option value="andil">Andil Inflasi (%)</option>
-                  <option value="andilBps">Andil Inflasi (bps / ×100)</option>
-                  <option value="inflasi">Inflasi MtM (%)</option>
-                  <option value="rh">Relatif Harga (RH)</option>
-                  <option value="ihk">IHK Berjalan</option>
-                </select>
-              </div>
-            )}
+                  {METRIC_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      title={opt.title}
+                      onClick={() => setMetric(opt.id)}
+                      className={`h-7 rounded px-2 text-[11px] font-bold transition-colors whitespace-nowrap ${
+                        metric === opt.id
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
 
-            <div>
-              <label
-                htmlFor="jejer-level"
-                className="block text-xs font-bold text-slate-700 mb-1"
-              >
-                Level
-              </label>
               <select
-                id="jejer-level"
+                aria-label="Level hierarki"
                 value={levelView}
                 onChange={(e) => setLevelView(e.target.value as LevelView)}
-                className="h-9 rounded-md border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none"
+                className="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-800 focus:border-slate-900 focus:outline-none"
               >
                 <option value="COMMODITY">Komoditas</option>
                 <option value="KELOMPOK">11 Kelompok</option>
                 <option value="SUBKELOMPOK">Subkelompok</option>
               </select>
-            </div>
 
-            <div>
-              <label
-                htmlFor="jejer-kelompok"
-                className="block text-xs font-bold text-slate-700 mb-1"
-              >
-                Kelompok
-              </label>
               <select
-                id="jejer-kelompok"
+                aria-label="Filter kelompok pengeluaran"
                 value={kelompokFilter}
                 onChange={(e) => setKelompokFilter(e.target.value)}
-                className="h-9 rounded-md border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none max-w-[220px]"
+                className="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-800 focus:border-slate-900 focus:outline-none max-w-[170px]"
               >
-                <option value="ALL">Semua Kelompok (01–11)</option>
+                <option value="ALL">Semua Kelompok</option>
                 {kelompokOptions.map((k) => (
                   <option key={k.kode} value={k.kode}>
                     {k.kode} — {k.nama}
                   </option>
                 ))}
               </select>
-            </div>
 
-            <div>
-              <label
-                htmlFor="jejer-dir"
-                className="block text-xs font-bold text-slate-700 mb-1"
-              >
-                Pergerakan
-              </label>
               <select
-                id="jejer-dir"
+                aria-label="Filter arah pergerakan"
                 value={directionFilter}
                 onChange={(e) => setDirectionFilter(e.target.value as DirectionFilter)}
-                className="h-9 rounded-md border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none"
+                className="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-800 focus:border-slate-900 focus:outline-none"
               >
                 <option value="ALL">Semua Baris</option>
-                <option value="MOVED">Bergejolak Saja (≠ 0)</option>
-                <option value="POSITIVE">Penyumbang Inflasi (+)</option>
-                <option value="NEGATIVE">Penyumbang Deflasi (-)</option>
+                <option value="MOVED">Bergejolak (≠ 0)</option>
+                <option value="POSITIVE">Inflasi (+)</option>
+                <option value="NEGATIVE">Deflasi (-)</option>
               </select>
-            </div>
 
-            <div className="flex-1 min-w-[200px]">
-              <label
-                htmlFor="jejer-search"
-                className="block text-xs font-bold text-slate-700 mb-1"
-              >
-                Cari Komoditas / Kode
-              </label>
-              <div className="relative">
-                <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  id="jejer-search"
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Contoh: DAGING AYAM, CABAI, 011..."
-                  className="h-9 w-full rounded-md border border-slate-300 bg-white pl-8 pr-3 text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none"
-                />
-              </div>
-            </div>
-          </div>
-        </div>
+              {isProvinsi && (
+                <div className="relative" ref={regionDropdownRef}>
+                  <button
+                    type="button"
+                    onClick={() => setRegionFilterOpen((v) => !v)}
+                    className={`h-8 inline-flex items-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      visibleRegions.length < JEJER_COLUMN_ORDER.length
+                        ? 'border-slate-900 bg-slate-900 text-white'
+                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Columns3 className="h-3.5 w-3.5" />
+                    <span>
+                      Wilayah ({visibleRegions.length}/{JEJER_COLUMN_ORDER.length})
+                    </span>
+                  </button>
+
+                  {regionFilterOpen && (
+                    <div className="absolute left-0 top-full mt-1.5 z-40 w-56 rounded-lg border border-slate-200 bg-white p-2 shadow-lg space-y-1">
+                      <div className="flex items-center justify-between px-1.5 pb-1.5 border-b border-slate-100 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setVisibleRegions(JEJER_COLUMN_ORDER)}
+                          className="font-bold text-sky-700 hover:underline"
+                        >
+                          Semua (6)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setVisibleRegions(JEJER_COLUMN_ORDER.filter((c) => c !== '6100'))
+                          }
+                          className="font-semibold text-slate-600 hover:text-slate-900"
+                        >
+                          5 Kab/Kota
+                        </button>
+                      </div>
+                      {JEJER_COLUMN_ORDER.map((rCode) => {
+                        const checked = visibleRegions.includes(rCode);
+                        return (
+                          <button
+                            key={`vis-${rCode}`}
+                            type="button"
+                            onClick={() => toggleRegionColumn(rCode)}
+                            className="w-full flex items-center justify-between gap-2 rounded px-2 py-1.5 text-xs hover:bg-slate-50 text-left"
+                          >
+                            <span className="font-medium text-slate-800">
+                              <span className="font-mono text-slate-500 mr-1.5">{rCode}</span>
+                              {SHORT_REGION_LABEL[rCode]}
+                            </span>
+                            <span
+                              className={`h-4 w-4 rounded border inline-flex items-center justify-center ${
+                                checked
+                                  ? 'border-slate-900 bg-slate-900 text-white'
+                                  : 'border-slate-300 bg-white text-transparent'
+                              }`}
+                            >
+                              <Check className="h-3 w-3" />
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          }
+          search={{
+            value: searchQuery,
+            onChange: setSearchQuery,
+            placeholder: 'Cari kode / komoditas...',
+            widthClassName: 'w-40 sm:w-48',
+          }}
+          primaryAction={{
+            label: `Buka LK ${targetRegion}`,
+            icon: <ExternalLink className="h-3.5 w-3.5" />,
+            onClick: () => onNavigateToLK(targetRegion),
+          }}
+          secondaryActions={[
+            {
+              id: 'export-jejer',
+              label: 'Export Tabel Jejer (.xlsx)',
+              description: metricGroupTitle[metric],
+              icon: <Download className="h-3.5 w-3.5 text-emerald-700" />,
+              onClick: () =>
+                exportTabelJejerWorkbook(
+                  jejerRows,
+                  period,
+                  metric,
+                  isProvinsi ? undefined : allowedRegion
+                ),
+            },
+            {
+              id: 'reset-sort',
+              label: 'Reset Urutan Default',
+              icon: <RotateCcw className="h-3.5 w-3.5 text-slate-600" />,
+              onClick: () => (isProvinsi ? provSort.resetSort() : kabSort.resetSort()),
+              dividerBefore: true,
+            },
+          ]}
+        />
 
         {/* Table Body */}
-        <div className="overflow-y-auto overflow-x-hidden max-h-[70vh]">
+        <div className="overflow-auto max-h-[68vh]">
           {isProvinsi ? (
-            <table className="w-full table-fixed text-left border-collapse text-[11px]">
-              <colgroup>
-                <col className="w-[8%]" />
-                <col className="w-[28%]" />
-                <col className="w-[9%]" />
-                <col className="w-[9%]" />
-                <col className="w-[9%]" />
-                <col className="w-[9%]" />
-                <col className="w-[9%]" />
-                <col className="w-[9%]" />
-                <col className="w-[10%]" />
-              </colgroup>
+            <table className="w-full min-w-[780px] text-left border-collapse text-[11px]">
               <thead className="sticky top-0 z-20">
                 <tr className="bg-slate-900 text-white text-[11px] font-bold">
                   <th
                     rowSpan={2}
-                    onClick={() => toggleProvSort('CODE')}
-                    className="py-2 px-2 border-r border-slate-700 cursor-pointer hover:bg-slate-800 select-none align-middle"
+                    onClick={() => provSort.toggleSort('CODE')}
+                    className="sticky left-0 z-30 w-[84px] min-w-[84px] bg-slate-900 py-2 px-2 border-r border-slate-700 cursor-pointer hover:bg-slate-800 select-none align-middle"
                   >
                     <div className="flex items-center justify-between gap-1">
-                      <span className="truncate">Kode</span>
-                      {renderSortIcon(provSortKey === 'CODE', provSortDir, true)}
+                      <span>Kode</span>
+                      {renderSortIcon(provSort.isSorted('CODE'), provSort.sortDir, true)}
                     </div>
                   </th>
                   <th
                     rowSpan={2}
-                    onClick={() => toggleProvSort('NAMA')}
-                    className="py-2 px-2 border-r border-slate-700 cursor-pointer hover:bg-slate-800 select-none align-middle"
+                    onClick={() => provSort.toggleSort('NAMA')}
+                    className="sticky left-[84px] z-30 w-[230px] min-w-[230px] max-w-[260px] bg-slate-900 py-2 px-2.5 border-r border-slate-700 cursor-pointer hover:bg-slate-800 select-none align-middle"
                   >
                     <div className="flex items-center justify-between gap-1">
                       <span className="truncate">Komoditas / Kelompok</span>
-                      {renderSortIcon(provSortKey === 'NAMA', provSortDir, true)}
+                      {renderSortIcon(provSort.isSorted('NAMA'), provSort.sortDir, true)}
                     </div>
                   </th>
                   <th
-                    colSpan={6}
-                    className="py-1.5 px-2 text-center border-b border-slate-700 bg-emerald-800 text-white tracking-tight font-bold truncate"
+                    colSpan={activeRegionColumns.length}
+                    className="py-1.5 px-2 text-center border-b border-slate-700 bg-slate-800 text-slate-100 tracking-tight font-bold"
                   >
                     {metricGroupTitle[metric]}
                   </th>
                   <th
                     rowSpan={2}
-                    onClick={() => toggleProvSort('ARAH')}
-                    className="py-2 px-1.5 text-center border-l border-slate-700 cursor-pointer hover:bg-slate-800 select-none align-middle"
+                    onClick={() => provSort.toggleSort('ARAH')}
+                    className="w-[88px] py-2 px-2 text-center border-l border-slate-700 cursor-pointer hover:bg-slate-800 select-none align-middle"
                   >
                     <div className="inline-flex items-center justify-center gap-0.5 leading-tight">
                       <span>Arah</span>
-                      {renderSortIcon(provSortKey === 'ARAH', provSortDir, true)}
+                      {renderSortIcon(provSort.isSorted('ARAH'), provSort.sortDir, true)}
                     </div>
                   </th>
                 </tr>
 
                 <tr className="bg-slate-100 text-slate-900 border-b border-slate-300 text-[11px] font-bold">
-                  {JEJER_COLUMN_ORDER.map((rCode) => {
+                  {activeRegionColumns.map((rCode) => {
                     const reg = REGIONS.find((r) => r.code === rCode)!;
-                    const isSorted = provSortKey === rCode;
+                    const isSorted = provSort.isSorted(rCode);
                     const isKalbar = rCode === '6100';
-                    const shortLabel =
-                      rCode === '6106'
-                        ? 'Ketapang'
-                        : rCode === '6107'
-                        ? 'Sintang'
-                        : rCode === '6111'
-                        ? 'KKU'
-                        : rCode === '6171'
-                        ? 'Pontianak'
-                        : rCode === '6172'
-                        ? 'Singkawang'
-                        : 'Kalbar';
                     return (
                       <th
                         key={rCode}
-                        onClick={() => toggleProvSort(rCode)}
+                        onClick={() => provSort.toggleSort(rCode)}
                         title={reg.name}
-                        className={`py-1.5 px-1.5 text-right border-r border-slate-200 cursor-pointer select-none transition-colors ${
+                        className={`py-1.5 px-2 text-right border-r border-slate-200 cursor-pointer select-none transition-colors whitespace-nowrap ${
                           isKalbar
                             ? 'bg-slate-200 text-slate-900 hover:bg-slate-300'
                             : 'hover:bg-slate-200/70'
                         }`}
                       >
-                        <div className="flex items-center justify-end gap-0.5">
-                          <span className="truncate">{shortLabel}</span>
-                          {renderSortIcon(isSorted, provSortDir)}
+                        <div className="flex items-center justify-end gap-1">
+                          <span>{SHORT_REGION_LABEL[rCode]}</span>
+                          {renderSortIcon(isSorted, provSort.sortDir)}
                         </div>
                       </th>
                     );
@@ -653,16 +692,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                 {umumRow && (
                   <tr className="bg-slate-900 text-white font-mono text-[11px] border-b border-slate-700">
-                    <td className="py-2 px-2 border-r border-slate-700 font-bold">0</td>
-                    <td className="py-2 px-2 font-sans font-extrabold border-r border-slate-700 truncate">
+                    <td className="sticky left-0 z-30 bg-slate-900 py-2 px-2 border-r border-slate-700 font-bold">
+                      0
+                    </td>
+                    <td className="sticky left-[84px] z-30 bg-slate-900 py-2 px-2.5 font-sans font-extrabold border-r border-slate-700 truncate">
                       TOTAL / UMUM
                     </td>
-                    {JEJER_COLUMN_ORDER.map((rCode) => {
+                    {activeRegionColumns.map((rCode) => {
                       const val = getNumericVal(umumRow, rCode);
                       return (
                         <td
                           key={rCode}
-                          className={`py-2 px-1.5 text-right tabular-nums border-r border-slate-800 truncate ${
+                          className={`py-2 px-2 text-right tabular-nums border-r border-slate-800 whitespace-nowrap ${
                             rCode === '6100' ? 'bg-slate-800 font-extrabold' : 'font-semibold'
                           }`}
                         >
@@ -670,7 +711,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         </td>
                       );
                     })}
-                    <td className="py-2 px-1.5 text-center font-sans font-semibold text-slate-200">
+                    <td className="py-2 px-2 text-center font-sans font-semibold text-slate-200 whitespace-nowrap">
                       {umumRow.upCount}↑ · {umumRow.downCount}↓
                     </td>
                   </tr>
@@ -680,29 +721,32 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <tbody className="divide-y divide-slate-100">
                 {provinsiRows.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="py-10 text-center text-slate-500 font-medium">
+                    <td
+                      colSpan={activeRegionColumns.length + 3}
+                      className="py-10 text-center text-slate-500 font-medium"
+                    >
                       Tidak ada baris yang sesuai dengan filter saat ini.
                     </td>
                   </tr>
                 ) : (
                   provinsiRows.map((row) => (
-                    <tr key={row.kode} className="hover:bg-slate-50 transition-colors">
-                      <td className="py-2 px-2 font-mono text-[11px] font-medium text-slate-600 border-r border-slate-100 truncate">
+                    <tr key={row.kode} className="group hover:bg-slate-50 transition-colors">
+                      <td className="sticky left-0 z-10 bg-white group-hover:bg-slate-50 py-2 px-2 font-mono text-[11px] font-medium text-slate-600 border-r border-slate-100 whitespace-nowrap">
                         {row.kode}
                       </td>
                       <td
-                        className="py-2 px-2 font-semibold text-slate-900 border-r border-slate-100 truncate"
+                        className="sticky left-[84px] z-10 bg-white group-hover:bg-slate-50 py-2 px-2.5 font-semibold text-slate-900 border-r border-slate-200 truncate max-w-[260px]"
                         title={row.nama}
                       >
                         {row.nama}
                       </td>
-                      {JEJER_COLUMN_ORDER.map((rCode) => {
+                      {activeRegionColumns.map((rCode) => {
                         const val = getNumericVal(row, rCode);
                         const isKalbar = rCode === '6100';
                         return (
                           <td
                             key={rCode}
-                            className={`py-2 px-1.5 text-right font-mono tabular-nums border-r border-slate-100 truncate ${cellStyleClass(
+                            className={`py-2 px-2 text-right font-mono tabular-nums border-r border-slate-100 whitespace-nowrap ${cellStyleClass(
                               val,
                               isKalbar
                             )}`}
@@ -711,9 +755,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           </td>
                         );
                       })}
-                      <td className="py-2 px-1.5 text-center font-mono text-[11px] truncate">
+                      <td className="py-2 px-2 text-center font-mono text-[11px] whitespace-nowrap">
                         {row.upCount === 0 && row.downCount === 0 ? (
-                          <span className="text-slate-400 font-medium">Stabil</span>
+                          <span className="text-slate-400 font-medium">● Stabil</span>
                         ) : row.upCount > 0 && row.downCount === 0 ? (
                           <span className="text-rose-700 font-bold">
                             {row.upCount}/{row.activeRegionCount} ↑
@@ -734,96 +778,88 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </tbody>
             </table>
           ) : (
-            <table className="w-full table-fixed text-left border-collapse text-[11px]">
-              <colgroup>
-                <col className="w-[9%]" />
-                <col className="w-[33%]" />
-                <col className="w-[10%]" />
-                <col className="w-[10%]" />
-                <col className="w-[11%]" />
-                <col className="w-[9%]" />
-                <col className="w-[9%]" />
-                <col className="w-[9%]" />
-              </colgroup>
+            <table className="w-full min-w-[720px] text-left border-collapse text-[11px]">
               <thead className="sticky top-0 z-20">
                 <tr className="bg-slate-900 text-white text-[11px] font-bold">
                   <th
-                    onClick={() => toggleKabSort('CODE')}
-                    className="py-2 px-2 border-r border-slate-700 cursor-pointer hover:bg-slate-800 select-none"
+                    onClick={() => kabSort.toggleSort('CODE')}
+                    className="sticky left-0 z-30 w-[84px] bg-slate-900 py-2 px-2 border-r border-slate-700 cursor-pointer hover:bg-slate-800 select-none"
                   >
                     <div className="flex items-center gap-1">
-                      <span className="truncate">Kode</span>
-                      {renderSortIcon(kabSortKey === 'CODE', kabSortDir, true)}
+                      <span>Kode</span>
+                      {renderSortIcon(kabSort.isSorted('CODE'), kabSort.sortDir, true)}
                     </div>
                   </th>
                   <th
-                    onClick={() => toggleKabSort('NAMA')}
-                    className="py-2 px-2 border-r border-slate-700 cursor-pointer hover:bg-slate-800 select-none"
+                    onClick={() => kabSort.toggleSort('NAMA')}
+                    className="sticky left-[84px] z-30 w-[240px] bg-slate-900 py-2 px-2.5 border-r border-slate-700 cursor-pointer hover:bg-slate-800 select-none"
                   >
                     <div className="flex items-center gap-1">
-                      <span className="truncate">Komoditas / Kelompok</span>
-                      {renderSortIcon(kabSortKey === 'NAMA', kabSortDir, true)}
+                      <span>Komoditas / Kelompok</span>
+                      {renderSortIcon(kabSort.isSorted('NAMA'), kabSort.sortDir, true)}
                     </div>
                   </th>
                   <th
-                    onClick={() => toggleKabSort('ANDIL')}
-                    className="py-2 px-2 text-right border-r border-slate-700 cursor-pointer hover:bg-slate-800 select-none"
+                    onClick={() => kabSort.toggleSort('ANDIL')}
+                    className="py-2 px-2 text-right border-r border-slate-700 cursor-pointer hover:bg-slate-800 select-none whitespace-nowrap"
                   >
                     <div className="flex items-center justify-end gap-1">
-                      <span className="truncate">Andil (%)</span>
-                      {renderSortIcon(kabSortKey === 'ANDIL', kabSortDir, true)}
+                      <span>Andil (%)</span>
+                      {renderSortIcon(kabSort.isSorted('ANDIL'), kabSort.sortDir, true)}
                     </div>
                   </th>
                   <th
-                    onClick={() => toggleKabSort('ANDIL_BPS')}
-                    className="py-2 px-2 text-right border-r border-slate-700 cursor-pointer hover:bg-slate-800 select-none"
+                    onClick={() => kabSort.toggleSort('ANDIL_BPS')}
+                    className="py-2 px-2 text-right border-r border-slate-700 cursor-pointer hover:bg-slate-800 select-none whitespace-nowrap"
                   >
                     <div className="flex items-center justify-end gap-1">
-                      <span className="truncate">Andil (bps)</span>
-                      {renderSortIcon(kabSortKey === 'ANDIL_BPS', kabSortDir, true)}
+                      <span>Andil (bps)</span>
+                      {renderSortIcon(kabSort.isSorted('ANDIL_BPS'), kabSort.sortDir, true)}
                     </div>
                   </th>
                   <th
-                    onClick={() => toggleKabSort('INFLASI')}
-                    className="py-2 px-2 text-right border-r border-slate-700 cursor-pointer hover:bg-slate-800 select-none"
+                    onClick={() => kabSort.toggleSort('INFLASI')}
+                    className="py-2 px-2 text-right border-r border-slate-700 cursor-pointer hover:bg-slate-800 select-none whitespace-nowrap"
                   >
                     <div className="flex items-center justify-end gap-1">
-                      <span className="truncate">Inflasi MtM</span>
-                      {renderSortIcon(kabSortKey === 'INFLASI', kabSortDir, true)}
+                      <span>Inflasi MtM</span>
+                      {renderSortIcon(kabSort.isSorted('INFLASI'), kabSort.sortDir, true)}
                     </div>
                   </th>
                   <th
-                    onClick={() => toggleKabSort('RH')}
-                    className="py-2 px-2 text-right border-r border-slate-700 cursor-pointer hover:bg-slate-800 select-none"
+                    onClick={() => kabSort.toggleSort('RH')}
+                    className="py-2 px-2 text-right border-r border-slate-700 cursor-pointer hover:bg-slate-800 select-none whitespace-nowrap"
                   >
                     <div className="flex items-center justify-end gap-1">
-                      <span className="truncate">RH (N)</span>
-                      {renderSortIcon(kabSortKey === 'RH', kabSortDir, true)}
+                      <span>RH (N)</span>
+                      {renderSortIcon(kabSort.isSorted('RH'), kabSort.sortDir, true)}
                     </div>
                   </th>
                   <th
-                    onClick={() => toggleKabSort('IHK')}
-                    className="py-2 px-2 text-right border-r border-slate-700 cursor-pointer hover:bg-slate-800 select-none"
+                    onClick={() => kabSort.toggleSort('IHK')}
+                    className="py-2 px-2 text-right border-r border-slate-700 cursor-pointer hover:bg-slate-800 select-none whitespace-nowrap"
                   >
                     <div className="flex items-center justify-end gap-1">
-                      <span className="truncate">IHK (N)</span>
-                      {renderSortIcon(kabSortKey === 'IHK', kabSortDir, true)}
+                      <span>IHK (N)</span>
+                      {renderSortIcon(kabSort.isSorted('IHK'), kabSort.sortDir, true)}
                     </div>
                   </th>
                   <th
-                    onClick={() => toggleKabSort('ARAH')}
-                    className="py-2 px-2 text-center cursor-pointer hover:bg-slate-800 select-none"
+                    onClick={() => kabSort.toggleSort('ARAH')}
+                    className="py-2 px-2 text-center cursor-pointer hover:bg-slate-800 select-none whitespace-nowrap"
                   >
                     <div className="flex items-center justify-center gap-1">
-                      <span className="truncate">Arah</span>
-                      {renderSortIcon(kabSortKey === 'ARAH', kabSortDir, true)}
+                      <span>Arah</span>
+                      {renderSortIcon(kabSort.isSorted('ARAH'), kabSort.sortDir, true)}
                     </div>
                   </th>
                 </tr>
 
                 <tr className="bg-slate-800 text-white font-mono text-[11px] border-b border-slate-700">
-                  <td className="py-2 px-2 border-r border-slate-700 font-bold">0</td>
-                  <td className="py-2 px-2 font-sans font-extrabold border-r border-slate-700 truncate">
+                  <td className="sticky left-0 z-30 bg-slate-800 py-2 px-2 border-r border-slate-700 font-bold">
+                    0
+                  </td>
+                  <td className="sticky left-[84px] z-30 bg-slate-800 py-2 px-2.5 font-sans font-extrabold border-r border-slate-700 truncate">
                     TOTAL / UMUM ({regionMeta.shortName})
                   </td>
                   <td className="py-2 px-2 text-right tabular-nums border-r border-slate-700 font-bold">
@@ -860,12 +896,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </tr>
                 ) : (
                   kabKotaRows.map((row) => (
-                    <tr key={row.kode} className="hover:bg-slate-50 transition-colors">
-                      <td className="py-2 px-2 font-mono text-[11px] font-medium text-slate-600 border-r border-slate-100 truncate">
+                    <tr key={row.kode} className="group hover:bg-slate-50 transition-colors">
+                      <td className="sticky left-0 z-10 bg-white group-hover:bg-slate-50 py-2 px-2 font-mono text-[11px] font-medium text-slate-600 border-r border-slate-100 whitespace-nowrap">
                         {row.kode}
                       </td>
                       <td
-                        className="py-2 px-2 font-semibold text-slate-900 border-r border-slate-100 truncate"
+                        className="sticky left-[84px] z-10 bg-white group-hover:bg-slate-50 py-2 px-2.5 font-semibold text-slate-900 border-r border-slate-200 truncate max-w-[260px]"
                         title={row.nama}
                       >
                         {row.nama}
@@ -917,7 +953,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         ) : row.inflasi < -0.0005 ? (
                           <span className="text-emerald-700">Turun ↓</span>
                         ) : (
-                          <span className="text-slate-400 font-medium">Stabil</span>
+                          <span className="text-slate-400 font-medium">● Stabil</span>
                         )}
                       </td>
                     </tr>
@@ -929,7 +965,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-2.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-slate-600">
+        <div className="px-4 py-2 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-slate-500">
           <span>
             Menampilkan{' '}
             <strong className="font-bold text-slate-900">
@@ -937,7 +973,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </strong>{' '}
             baris
           </span>
-          <span>Klik header kolom mana saja untuk mengurutkan data</span>
+          <span>Klik header kolom untuk mengurutkan</span>
         </div>
       </section>
     </div>

@@ -42,22 +42,25 @@ export const LoginLandingView: React.FC<LoginLandingViewProps> = ({ onLoginSucce
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center px-4">
+    <div className="min-h-screen bg-slate-50 flex items-center justify-center px-4">
       <div className="w-full max-w-sm">
-        <div className="text-center mb-7">
-          <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">
+        <div className="text-center mb-5">
+          <span className="inline-block font-mono text-xs font-bold text-slate-500">
+            BPS KALIMANTAN BARAT · 6100
+          </span>
+          <h1 className="mt-1 text-xl font-extrabold tracking-tight text-slate-900">
             Monitoring Inflasi IHK Kalbar
           </h1>
         </div>
 
         <form
           onSubmit={handleSubmit}
-          className="rounded-lg border border-slate-200 bg-white p-6 space-y-4"
+          className="rounded-lg border border-slate-200 bg-white p-6 space-y-3.5"
         >
           <div>
             <label
               htmlFor="login-role"
-              className="block text-xs font-semibold text-slate-700 mb-1.5"
+              className="block text-xs font-semibold text-slate-700 mb-1"
             >
               Akses Wilayah
             </label>
@@ -65,7 +68,7 @@ export const LoginLandingView: React.FC<LoginLandingViewProps> = ({ onLoginSucce
               id="login-role"
               value={selectedCode}
               onChange={(e) => handleSelectRole(e.target.value as RegionCode)}
-              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-900 focus:border-slate-900 focus:outline-none"
+              className="h-9 w-full rounded-md border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none"
             >
               {LOGIN_ACCOUNTS.map((acc) => (
                 <option key={acc.regionCode} value={acc.regionCode}>
@@ -78,7 +81,7 @@ export const LoginLandingView: React.FC<LoginLandingViewProps> = ({ onLoginSucce
           <div>
             <label
               htmlFor="login-username"
-              className="block text-xs font-semibold text-slate-700 mb-1.5"
+              className="block text-xs font-semibold text-slate-700 mb-1"
             >
               ID Pengguna
             </label>
@@ -88,14 +91,14 @@ export const LoginLandingView: React.FC<LoginLandingViewProps> = ({ onLoginSucce
               value={username}
               onChange={(e) => handleUsernameChange(e.target.value)}
               autoComplete="username"
-              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-mono text-slate-900 focus:border-slate-900 focus:outline-none"
+              className="h-9 w-full rounded-md border border-slate-300 bg-white px-3 text-xs font-mono text-slate-900 focus:border-slate-900 focus:outline-none"
             />
           </div>
 
           <div>
             <label
               htmlFor="login-password"
-              className="block text-xs font-semibold text-slate-700 mb-1.5"
+              className="block text-xs font-semibold text-slate-700 mb-1"
             >
               Kata Sandi
             </label>
@@ -109,7 +112,7 @@ export const LoginLandingView: React.FC<LoginLandingViewProps> = ({ onLoginSucce
               }}
               autoComplete="current-password"
               placeholder="••••••••"
-              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+              className="h-9 w-full rounded-md border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
             />
           </div>
 
@@ -121,9 +124,9 @@ export const LoginLandingView: React.FC<LoginLandingViewProps> = ({ onLoginSucce
 
           <button
             type="submit"
-            className="w-full inline-flex items-center justify-center gap-2 rounded-md bg-slate-900 px-4 py-2.5 text-sm font-bold text-white hover:bg-slate-800 transition-colors"
+            className="h-9 w-full inline-flex items-center justify-center gap-2 rounded-md bg-slate-900 px-4 text-xs font-bold text-white hover:bg-slate-800 transition-colors"
           >
-            <Lock className="h-4 w-4" />
+            <Lock className="h-3.5 w-3.5" />
             <span>Masuk</span>
           </button>
         </form>
