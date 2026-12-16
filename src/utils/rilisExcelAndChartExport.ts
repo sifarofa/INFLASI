@@ -207,8 +207,20 @@ export interface PngTableCell {
   mono?: boolean;
 }
 
+export interface PngTableGroupHeader {
+  startColIndex: number;
+  colSpan: number;
+  label: string;
+  bgColor?: string;
+  textColor?: string;
+  borderColor?: string;
+  subHeaderBgColor?: string;
+  subHeaderTextColor?: string;
+  dividerAfter?: boolean;
+}
+
 /**
- * High-DPI PNG exporter for wide/sticky data tables (such as Tabel Jejer).
+ * High-DPI PNG exporter for wide/sticky data tables (such as Tabel Jejer & Top 10).
  * Renders every row and column onto a 2x scaled canvas so nothing is clipped by scroll containers.
  */
 export function downloadStructuredTableAsPng(params: {
@@ -221,6 +233,7 @@ export function downloadStructuredTableAsPng(params: {
     bgColor?: string;
     textColor?: string;
   };
+  groupHeaders?: PngTableGroupHeader[];
   headerTheme?: 'amber' | 'slate';
   columns: PngTableColumn[];
   rows: Array<{
@@ -234,6 +247,7 @@ export function downloadStructuredTableAsPng(params: {
     title,
     subtitle,
     groupHeader,
+    groupHeaders,
     headerTheme = 'amber',
     columns,
     rows,
@@ -277,7 +291,10 @@ export function downloadStructuredTableAsPng(params: {
   const tableW = colWidths.reduce((s, w) => s + w, 0);
   const padX = 28;
   const titleH = subtitle ? 64 : 44;
-  const hasGroup = Boolean(groupHeader && groupHeader.startColIndex < columns.length);
+  const hasMultiGroups = Boolean(groupHeaders && groupHeaders.length > 0);
+  const hasSingleGroup =
+    !hasMultiGroups && Boolean(groupHeader && groupHeader.startColIndex < columns.length);
+  const hasGroup = hasMultiGroups || hasSingleGroup;
   const groupRowH = hasGroup ? 28 : 0;
   const colHeaderH = columns.some((c) => c.codeLabel) ? 42 : 34;
   const headerTotalH = groupRowH + colHeaderH;
@@ -325,7 +342,76 @@ export function downloadStructuredTableAsPng(params: {
   }
 
   // Draw headers
-  if (hasGroup && groupHeader) {
+  if (hasMultiGroups && groupHeaders) {
+    const colGroupMap = new Map<number, PngTableGroupHeader>();
+    groupHeaders.forEach((g) => {
+      for (let i = g.startColIndex; i < g.startColIndex + g.colSpan && i < columns.length; i++) {
+        colGroupMap.set(i, g);
+      }
+    });
+
+    // Un-grouped columns span both header rows
+    for (let i = 0; i < columns.length; i++) {
+      if (colGroupMap.has(i)) continue;
+      const x = colX[i];
+      const w = colWidths[i];
+      ctx.fillStyle = '#f1f5f9';
+      ctx.fillRect(x, tableTop, w, headerTotalH);
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x, tableTop, w, headerTotalH);
+
+      ctx.fillStyle = '#0f172a';
+      ctx.font = `700 11.5px ${uiFont}`;
+      ctx.textAlign = columns[i].align;
+      const textX =
+        columns[i].align === 'left'
+          ? x + 10
+          : columns[i].align === 'center'
+          ? x + w / 2
+          : x + w - 10;
+      ctx.fillText(columns[i].label, textX, tableTop + headerTotalH / 2);
+    }
+
+    // Group banner & subheaders
+    groupHeaders.forEach((g) => {
+      const endIdx = Math.min(g.startColIndex + g.colSpan, columns.length);
+      if (g.startColIndex >= columns.length || endIdx <= g.startColIndex) return;
+      const gx = colX[g.startColIndex];
+      const gw = colWidths.slice(g.startColIndex, endIdx).reduce((s, w) => s + w, 0);
+
+      ctx.fillStyle = g.bgColor ?? '#f1f5f9';
+      ctx.fillRect(gx, tableTop, gw, groupRowH);
+      ctx.strokeStyle = g.borderColor ?? '#cbd5e1';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(gx, tableTop, gw, groupRowH);
+
+      ctx.fillStyle = g.textColor ?? '#0f172a';
+      ctx.font = `700 11.5px ${uiFont}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(g.label, gx + gw / 2, tableTop + groupRowH / 2);
+
+      for (let i = g.startColIndex; i < endIdx; i++) {
+        const col = columns[i];
+        const x = colX[i];
+        const w = colWidths[i];
+        const y = tableTop + groupRowH;
+
+        ctx.fillStyle = g.subHeaderBgColor ?? '#f8fafc';
+        ctx.fillRect(x, y, w, colHeaderH);
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x, y, w, colHeaderH);
+
+        ctx.fillStyle = g.subHeaderTextColor ?? '#334155';
+        ctx.font = `700 11px ${uiFont}`;
+        ctx.textAlign = col.align;
+        const textX =
+          col.align === 'left' ? x + 10 : col.align === 'center' ? x + w / 2 : x + w - 10;
+        ctx.fillText(col.label, textX, y + colHeaderH / 2);
+      }
+    });
+  } else if (hasSingleGroup && groupHeader) {
     const gStart = groupHeader.startColIndex;
     const leftFrozenW = colWidths.slice(0, gStart).reduce((s, w) => s + w, 0);
     const groupW = tableW - leftFrozenW;
@@ -473,8 +559,21 @@ export function downloadStructuredTableAsPng(params: {
     }
   });
 
-  // Separator after left frozen columns if grouped
-  if (hasGroup && groupHeader && groupHeader.startColIndex > 0) {
+  // Separator lines for grouped headers
+  if (hasMultiGroups && groupHeaders) {
+    groupHeaders.forEach((g) => {
+      if (!g.dividerAfter) return;
+      const afterIdx = g.startColIndex + g.colSpan;
+      if (afterIdx <= 0 || afterIdx >= columns.length) return;
+      const divX = colX[afterIdx];
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(divX, tableTop);
+      ctx.lineTo(divX, dataTop + rows.length * rowH);
+      ctx.stroke();
+    });
+  } else if (hasSingleGroup && groupHeader && groupHeader.startColIndex > 0) {
     const divX = colX[groupHeader.startColIndex];
     ctx.strokeStyle = '#334155';
     ctx.lineWidth = 2;

@@ -7,6 +7,8 @@ import {
   Loader2,
   LogOut,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Presentation,
   RotateCcw,
   Table2,
@@ -65,6 +67,7 @@ export default function App() {
   const [selectedRegion, setSelectedRegion] = useState<RegionCode>('6100');
   const [lastKabKota, setLastKabKota] = useState<KabKotaCode>('6107');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const actionsMenuRef = useRef<HTMLDivElement>(null);
@@ -199,127 +202,221 @@ export default function App() {
       : supabaseError ?? 'Mode Lokal (offline/browser)';
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
-      {/* Compact Single-Row Top Navigation Bar (h-12) */}
-      <header className="sticky top-0 z-40 h-12 border-b border-slate-200 bg-white">
-        <div className="h-full px-3 sm:px-5 flex items-center justify-between gap-3">
-          {/* Left: Mobile Trigger + Brand + Tab Navigation */}
-          <div className="flex items-center gap-4 min-w-0 h-full">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen((v) => !v)}
-              className="lg:hidden rounded-md p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-              aria-label="Toggle menu navigasi"
-            >
-              {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
-            </button>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="h-6 px-1.5 rounded bg-slate-900 text-white inline-flex items-center justify-center font-mono text-[11px] font-extrabold tracking-tight">
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col lg:flex-row">
+      {/* Desktop Persistent Left Sidebar */}
+      <aside
+        className={`hidden lg:flex lg:flex-col lg:sticky lg:top-0 lg:h-screen lg:shrink-0 border-r border-slate-200 bg-white transition-all duration-200 z-40 ${
+          sidebarCollapsed ? 'w-16' : 'w-56'
+        }`}
+        aria-label="Sidebar Menu Utama"
+      >
+        {/* Brand + Collapse Toggle */}
+        <div
+          className={`h-12 border-b border-slate-200 flex items-center shrink-0 ${
+            sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-3.5 gap-2'
+          }`}
+        >
+          {!sidebarCollapsed && (
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="h-6 px-1.5 rounded bg-slate-900 text-white inline-flex items-center justify-center font-mono text-[11px] font-extrabold tracking-tight shrink-0">
                 6100
               </span>
-              <span className="text-xs sm:text-sm font-extrabold tracking-tight text-slate-900 whitespace-nowrap">
-                Monitoring Inflasi Kalbar
+              <span className="text-xs font-extrabold tracking-tight text-slate-900 truncate">
+                Inflasi Kalbar
               </span>
             </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed((v) => !v)}
+            title={sidebarCollapsed ? 'Perluas Sidebar' : 'Ciutkan Sidebar'}
+            aria-label={sidebarCollapsed ? 'Perluas Sidebar' : 'Ciutkan Sidebar'}
+            className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors shrink-0"
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen className="h-4 w-4" />
+            ) : (
+              <PanelLeftClose className="h-4 w-4" />
+            )}
+          </button>
+        </div>
 
-            <nav
-              className="hidden lg:flex items-center gap-1 h-full ml-2"
-              aria-label="Menu Utama"
-            >
+        {/* Vertical Navigation Links */}
+        <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-1" aria-label="Menu Utama">
+          {navItems.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = safeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => handleSelectTab(tab.id)}
+                title={sidebarCollapsed ? tab.label : undefined}
+                className={`w-full flex items-center rounded-lg text-xs transition-colors ${
+                  sidebarCollapsed ? 'justify-center px-2 py-2.5' : 'gap-2.5 px-3 py-2'
+                } ${
+                  isActive
+                    ? 'bg-slate-900 text-white font-bold shadow-xs'
+                    : 'font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <Icon
+                  className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`}
+                />
+                {!sidebarCollapsed && <span className="truncate">{tab.label}</span>}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Bottom Session & Connection Status */}
+        <div className="border-t border-slate-200 p-2.5 space-y-2 shrink-0 bg-slate-50/50">
+          {!sidebarCollapsed ? (
+            <>
+              <div className="px-1.5 space-y-1">
+                <div
+                  title={dbTooltip}
+                  className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600"
+                >
+                  {connectionStatus === 'syncing' ? (
+                    <Loader2 className="h-3 w-3 animate-spin text-sky-600 shrink-0" />
+                  ) : (
+                    <span
+                      className={`text-[10px] leading-none shrink-0 ${
+                        connectionStatus === 'connected' ? 'text-emerald-600' : 'text-amber-600'
+                      }`}
+                    >
+                      ●
+                    </span>
+                  )}
+                  <span className="truncate">
+                    {connectionStatus === 'connected'
+                      ? 'Supabase Terhubung'
+                      : connectionStatus === 'syncing'
+                      ? 'Menyinkronkan...'
+                      : 'Mode Lokal'}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 text-xs">
+                  <span className="font-mono font-bold text-slate-900 shrink-0">
+                    {session.regionCode}
+                  </span>
+                  <span className="font-medium text-slate-600 truncate" title={session.displayLabel}>
+                    {session.displayLabel}
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleLogout}
+                title="Keluar Akun"
+                className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>Keluar</span>
+              </button>
+            </>
+          ) : (
+            <div className="flex flex-col items-center gap-2">
+              <div title={`${dbTooltip} · ${session.regionCode} ${session.displayLabel}`}>
+                {connectionStatus === 'syncing' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-600" />
+                ) : (
+                  <span
+                    className={`text-xs leading-none ${
+                      connectionStatus === 'connected' ? 'text-emerald-600' : 'text-amber-600'
+                    }`}
+                  >
+                    ●
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                title="Keluar Akun"
+                aria-label="Keluar Akun"
+                className="w-full inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
+      </aside>
+
+      {/* Right Content Area */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Mobile Slim Header & Slide-Down Sidebar Drawer */}
+        <header className="lg:hidden sticky top-0 z-40 border-b border-slate-200 bg-white">
+          <div className="h-12 px-3 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen((v) => !v)}
+                className="rounded-md p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                aria-label="Toggle menu navigasi"
+              >
+                {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+              </button>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="h-6 px-1.5 rounded bg-slate-900 text-white inline-flex items-center justify-center font-mono text-[11px] font-extrabold tracking-tight">
+                  6100
+                </span>
+                <span className="text-xs sm:text-sm font-extrabold tracking-tight text-slate-900 whitespace-nowrap">
+                  Monitoring Inflasi Kalbar
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="font-mono text-xs font-bold text-slate-900">
+                {session.regionCode}
+              </span>
+              <button
+                type="button"
+                onClick={handleLogout}
+                title="Keluar Akun"
+                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Keluar</span>
+              </button>
+            </div>
+          </div>
+
+          {mobileMenuOpen && (
+            <div className="border-t border-slate-200 bg-white px-3 py-2 shadow-md space-y-1">
               {navItems.map((tab) => {
                 const Icon = tab.icon;
                 const isActive = safeTab === tab.id;
                 return (
                   <button
-                    key={tab.id}
+                    key={`mob-${tab.id}`}
                     type="button"
                     onClick={() => handleSelectTab(tab.id)}
-                    className={`relative h-full inline-flex items-center gap-1.5 px-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 border-b-2 ${
+                    className={`w-full flex items-center gap-2 rounded-md px-3 py-2 text-xs font-semibold transition-colors ${
                       isActive
-                        ? 'border-slate-900 text-slate-900 font-bold'
-                        : 'border-transparent text-slate-500 hover:text-slate-900'
+                        ? 'bg-slate-900 text-white'
+                        : 'text-slate-700 hover:bg-slate-100'
                     }`}
                   >
-                    <Icon className={`h-3.5 w-3.5 ${isActive ? 'text-slate-900' : 'text-slate-400'}`} />
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
                     <span>{tab.label}</span>
                   </button>
                 );
               })}
-            </nav>
-          </div>
-
-          {/* Right: DB Dot + Session Region + Logout */}
-          <div className="flex items-center gap-2.5 shrink-0">
-            <div
-              title={dbTooltip}
-              className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 whitespace-nowrap"
-            >
-              {connectionStatus === 'syncing' ? (
-                <Loader2 className="h-3 w-3 animate-spin text-sky-600" />
-              ) : (
-                <span
-                  className={`text-[10px] leading-none ${
-                    connectionStatus === 'connected' ? 'text-emerald-600' : 'text-amber-600'
-                  }`}
-                >
-                  ●
-                </span>
-              )}
-              <span>{connectionStatus === 'connected' ? 'Supabase' : connectionStatus === 'syncing' ? 'Sync...' : 'Lokal'}</span>
             </div>
+          )}
+        </header>
 
-            <span className="hidden sm:inline text-slate-200">|</span>
-
-            <div className="inline-flex items-center gap-1.5 text-xs whitespace-nowrap">
-              <span className="font-mono font-bold text-slate-900">{session.regionCode}</span>
-              <span className="hidden md:inline font-medium text-slate-600 max-w-[140px] truncate">
-                {session.displayLabel}
-              </span>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleLogout}
-              title="Keluar Akun"
-              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors whitespace-nowrap"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Keluar</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Mobile Dropdown Nav */}
-        {mobileMenuOpen && (
-          <div className="lg:hidden border-b border-slate-200 bg-white px-3 py-2 shadow-md space-y-1">
-            {navItems.map((tab) => {
-              const Icon = tab.icon;
-              const isActive = safeTab === tab.id;
-              return (
-                <button
-                  key={`mob-${tab.id}`}
-                  type="button"
-                  onClick={() => handleSelectTab(tab.id)}
-                  className={`w-full flex items-center gap-2 rounded-md px-3 py-2 text-xs font-semibold transition-colors ${
-                    isActive
-                      ? 'bg-slate-900 text-white'
-                      : 'text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5 shrink-0" />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </header>
-
-      {/* Single Slim Global Context Toolbar (Period + Region + Aksi Dropdown) */}
-      {safeTab !== 'ranking' && safeTab !== 'rilis' && (
-        <div className="border-b border-slate-200 bg-white">
-          <div className="px-3 sm:px-5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        {/* Single Slim Global Context Toolbar (Period + Region + Aksi Dropdown) */}
+        {safeTab !== 'ranking' && safeTab !== 'rilis' && (
+          <div className="sticky top-12 lg:top-0 z-30 border-b border-slate-200 bg-white">
+            <div className="px-3 sm:px-5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex items-center gap-1.5">
                 <label htmlFor="global-month" className="text-[11px] font-semibold text-slate-500">
@@ -547,7 +644,7 @@ export default function App() {
         )}
 
       {/* Main Viewport */}
-      <main className="w-full flex-1 px-3 sm:px-5 py-4">
+      <main className="w-full min-w-0 flex-1 px-3 sm:px-5 py-4">
         {safeTab === 'dashboard' && (
           <DashboardView
             results={results}
@@ -631,6 +728,7 @@ export default function App() {
 
         {safeTab === 'rilis' && <RilisPaparanView connectionStatus={connectionStatus} />}
       </main>
+      </div>
     </div>
   );
 }

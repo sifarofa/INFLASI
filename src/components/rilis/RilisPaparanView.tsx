@@ -419,7 +419,7 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
   );
 
   return (
-    <div className="-mx-3 sm:-mx-5 -mt-4 min-h-[calc(100vh-3rem)] bg-slate-50 flex flex-col">
+    <div className="-mx-3 sm:-mx-5 -mt-4 min-h-[calc(100vh-3rem)] lg:min-h-screen bg-slate-50 flex flex-col">
       {/* Thin Top Navigation Bar */}
       <div className="bg-white border-b border-slate-200 px-4 sm:px-6 h-12 flex items-center justify-between gap-4">
         <div className="flex items-center gap-5 min-w-0">
