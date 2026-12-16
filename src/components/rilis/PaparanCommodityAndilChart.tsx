@@ -98,7 +98,7 @@ export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProp
     [propPeriods, fallbackPeriods]
   );
 
-  // Default commodity: Minyak Goreng if available, else top commodity
+  // Default commodity: Minyak Goreng if available, else Beras or top commodity
   const defaultCode = useMemo(() => {
     const minyak = catalog.find((c) => /minyak\s+goreng/i.test(c.namaKomoditas));
     if (minyak) return minyak.kodeKomoditas;
@@ -122,7 +122,11 @@ export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProp
   useEffect(() => {
     if (!selectedCode && defaultCode) {
       setSelectedCode(defaultCode);
-    } else if (selectedCode && catalog.length > 0 && !catalog.some((c) => c.kodeKomoditas === selectedCode)) {
+    } else if (
+      selectedCode &&
+      catalog.length > 0 &&
+      !catalog.some((c) => c.kodeKomoditas === selectedCode)
+    ) {
       setSelectedCode(defaultCode);
     }
   }, [catalog, defaultCode, selectedCode]);
@@ -230,7 +234,6 @@ export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProp
 
     const slots: TimelineSlot[] = [];
     const spanMonths = activeRange.maxSerial - activeRange.minSerial + 1;
-    // Safety cap at 120 months (10 years)
     const safeMax = activeRange.minSerial + Math.min(spanMonths, 120) - 1;
 
     for (let s = activeRange.minSerial; s <= safeMax; s++) {
@@ -306,7 +309,6 @@ export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProp
 
   const count = Math.max(timelineSlots.length, 1);
   const slotWidth = count <= 14 ? 46 : count <= 24 ? 36 : count <= 38 ? 29 : 24;
-  const barWidth = Math.max(12, Math.round(slotWidth * 0.62));
   const padLeft = 28;
   const padRight = 28;
   const minChartWidth = 860;
@@ -318,7 +320,7 @@ export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProp
   const headerH = 98;
   const panelGap = 28;
   const singlePanelChartH = panels.length === 2 ? 230 : 285;
-  const xAxisH = 74; // rotated months + year bracket
+  const xAxisH = 74;
   const singlePanelTotalH =
     (panels.length === 2 ? 24 : 0) + singlePanelChartH + xAxisH;
   const svgH = headerH + panels.length * singlePanelTotalH + (panels.length - 1) * panelGap + 12;
@@ -384,10 +386,13 @@ export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProp
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
         <div>
           <h3 className="text-sm font-bold text-slate-900">
-            Series Andil Inflasi Komoditas ({metricMode === 'MOM' ? 'MtM' : metricMode === 'YOY' ? 'YoY' : 'MtM & YoY'}) — {activeRegionName}
+            Series Andil Inflasi Komoditas (
+            {metricMode === 'MOM' ? 'MtM' : metricMode === 'YOY' ? 'YoY' : 'MtM & YoY'}) —{' '}
+            {activeRegionName}
           </h3>
           <p className="text-xs text-slate-500">
-            Visualisasi deret waktu andil komoditas per bulan lintas tahun ({activeRange.startFull} – {activeRange.endFull})
+            Visualisasi deret waktu andil komoditas per bulan lintas tahun ({activeRange.startFull} –{' '}
+            {activeRange.endFull})
           </p>
         </div>
 
@@ -573,7 +578,8 @@ export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProp
       <div className="p-5">
         {!effectiveCommodity || timelineSlots.length === 0 || !hasAnyData ? (
           <div className="py-14 text-center text-xs text-slate-500">
-            Data series untuk komoditas <strong>{commodityDisplayName}</strong> belum tersedia pada rentang periode dan wilayah ini.
+            Data series untuk komoditas <strong>{commodityDisplayName}</strong> belum tersedia pada
+            rentang periode dan wilayah ini.
           </div>
         ) : (
           <div className="relative overflow-x-auto pb-2">
@@ -637,8 +643,9 @@ export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProp
                 </div>
               ) : (
                 <span className="text-slate-500">
-                  Arahkan kursor ke batang grafik untuk melihat rincian IHK, Inflasi, dan Andil MtM/YoY ·{' '}
-                  <strong>{timelineSlots.length} bulan</strong> ({activeRange.startFull} – {activeRange.endFull})
+                  Arahkan kursor ke batang grafik untuk melihat rincian IHK, Inflasi, dan Andil
+                  MtM/YoY · <strong>{timelineSlots.length} bulan</strong> ({activeRange.startFull} –{' '}
+                  {activeRange.endFull})
                 </span>
               )}
             </div>
@@ -736,7 +743,6 @@ export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProp
                 const negHeight =
                   minNeg < 0 ? Math.max(24, (Math.abs(minNeg) / totalSpan) * availBarSpace) : 0;
 
-                // Ensure posHeight + negHeight fits inside availBarSpace
                 const scaleFactor =
                   posHeight + negHeight > availBarSpace
                     ? availBarSpace / (posHeight + negHeight)
@@ -899,7 +905,6 @@ export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProp
                       const gCenter = (gxStart + gxEnd) / 2;
                       return (
                         <g key={`yg-${panel.key}-${yg.tahun}`}>
-                          {/* Left boundary tick */}
                           <line
                             x1={gxStart}
                             y1={axisBottomY}
@@ -908,7 +913,6 @@ export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProp
                             stroke="#cbd5e1"
                             strokeWidth={1}
                           />
-                          {/* Rightmost boundary tick on last year */}
                           {gIdx === yearGroups.length - 1 && (
                             <line
                               x1={gxEnd}
@@ -919,7 +923,6 @@ export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProp
                               strokeWidth={1}
                             />
                           )}
-                          {/* Year label */}
                           <text
                             x={gCenter}
                             y={axisBottomY + 52}
