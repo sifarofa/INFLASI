@@ -56,6 +56,10 @@ export interface LKCalculatedRow {
   ihkPrev: number;
   ihkCurrent: number;
   inflasi: number;
+  nkDesPrev: number | null;
+  ihkDesPrev: number | null;
+  andilYtd: number | null;
+  inflasiYtd: number | null;
 }
 
 export interface RegionLKResult {
@@ -70,6 +74,9 @@ export interface RegionLKResult {
   topInflation: LKCalculatedRow[];
   topDeflation: LKCalculatedRow[];
   pakomCount: number;
+  hasYtdBaseline: boolean;
+  ytdBaselineYear: number;
+  ytdRegionsReadyCount: number;
 }
 
 export interface TabelJejerCell {
@@ -79,6 +86,8 @@ export interface TabelJejerCell {
   rhCurrent: number | null;
   ihkCurrent: number | null;
   nkCurrent: number | null;
+  andilYtd: number | null;
+  inflasiYtd: number | null;
 }
 
 export interface TabelJejerRow {
@@ -91,6 +100,9 @@ export interface TabelJejerRow {
   upCount: number;
   downCount: number;
   flatCount: number;
+  upCountYtd: number;
+  downCountYtd: number;
+  flatCountYtd: number;
   activeRegionCount: number;
 }
 

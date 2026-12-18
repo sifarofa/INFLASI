@@ -72,7 +72,9 @@ type LKSortKey =
   | 'ANDIL'
   | 'IHK_PREV'
   | 'IHK_CURR'
-  | 'INFLASI';
+  | 'INFLASI'
+  | 'ANDIL_YTD'
+  | 'INFLASI_YTD';
 
 export const LembarKerjaView: React.FC<LembarKerjaViewProps> = ({
   results,
@@ -148,7 +150,7 @@ export const LembarKerjaView: React.FC<LembarKerjaViewProps> = ({
       if (sortKey === 'NAMA') {
         return sortDir === 'asc' ? a.nama.localeCompare(b.nama) : b.nama.localeCompare(a.nama);
       }
-      const getNum = (r: LKCalculatedRow): number => {
+      const getNum = (r: LKCalculatedRow): number | null => {
         switch (sortKey) {
           case 'NK0':
             return r.nk0;
@@ -170,12 +172,19 @@ export const LembarKerjaView: React.FC<LembarKerjaViewProps> = ({
             return r.ihkCurrent;
           case 'INFLASI':
             return r.inflasi;
+          case 'ANDIL_YTD':
+            return r.andilYtd;
+          case 'INFLASI_YTD':
+            return r.inflasiYtd;
           default:
             return 0;
         }
       };
       const va = getNum(a);
       const vb = getNum(b);
+      if (va === null && vb === null) return a.kode.localeCompare(b.kode);
+      if (va === null) return 1;
+      if (vb === null) return -1;
       if (va === vb) return a.kode.localeCompare(b.kode);
       return sortDir === 'desc' ? vb - va : va - vb;
     });
@@ -292,6 +301,84 @@ export const LembarKerjaView: React.FC<LembarKerjaViewProps> = ({
 
   return (
     <div className="space-y-3">
+      {/* Live MtM & YtD Prediction Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+        <div className="rounded-lg border border-slate-900 bg-slate-900 text-white px-3.5 py-2.5">
+          <span className="text-[11px] font-mono font-semibold text-slate-300">
+            {activeRegion} · Inflasi MtM
+          </span>
+          <p
+            className={`mt-0.5 text-lg font-extrabold font-mono tabular-nums ${
+              lk.umum.inflasi > 0.0005
+                ? 'text-rose-300'
+                : lk.umum.inflasi < -0.0005
+                ? 'text-emerald-300'
+                : 'text-white'
+            }`}
+          >
+            {formatSignedPct(lk.umum.inflasi, 3)}
+          </p>
+          <p className="text-[10.5px] text-slate-400">
+            {currMonth} vs {prevMonth}
+          </p>
+        </div>
+
+        <div
+          className="rounded-lg border border-slate-200 bg-white px-3.5 py-2.5"
+          title={
+            lk.hasYtdBaseline
+              ? `Dihitung otomatis dari data NK Desember ${lk.ytdBaselineYear} di Supabase`
+              : `Data Lembar Kerja Desember ${lk.ytdBaselineYear} belum tersimpan di Supabase`
+          }
+        >
+          <span className="text-[11px] font-semibold text-slate-500">
+            Prediksi Inflasi YtD
+          </span>
+          <p
+            className={`mt-0.5 text-lg font-extrabold font-mono tabular-nums ${
+              lk.umum.inflasiYtd === null
+                ? 'text-slate-400'
+                : lk.umum.inflasiYtd > 0.0005
+                ? 'text-rose-700'
+                : lk.umum.inflasiYtd < -0.0005
+                ? 'text-emerald-700'
+                : 'text-slate-900'
+            }`}
+          >
+            {lk.umum.inflasiYtd !== null ? formatSignedPct(lk.umum.inflasiYtd, 3) : '—'}
+          </p>
+          <p className="text-[10.5px] font-mono text-slate-500 truncate">
+            {lk.hasYtdBaseline
+              ? activeRegion === '6100'
+                ? `vs Des ${lk.ytdBaselineYear} · ${lk.ytdRegionsReadyCount}/5 Kab/Kota`
+                : `vs Des ${lk.ytdBaselineYear} (auto DB)`
+              : `Basis Des ${lk.ytdBaselineYear} belum di DB`}
+          </p>
+        </div>
+
+        <div className="rounded-lg border border-slate-200 bg-white px-3.5 py-2.5">
+          <span className="text-[11px] font-semibold text-slate-500">IHK Berjalan & Basis</span>
+          <p className="mt-0.5 text-lg font-extrabold font-mono tabular-nums text-slate-900">
+            {formatIndex(lk.umum.ihkCurrent, 2)}
+          </p>
+          <p className="text-[10.5px] font-mono text-slate-500 truncate">
+            {prevMonth.slice(0, 3)} {formatIndex(lk.umum.ihkPrev, 2)} · Des{' '}
+            {lk.umum.ihkDesPrev !== null ? formatIndex(lk.umum.ihkDesPrev, 2) : '—'}
+          </p>
+        </div>
+
+        <div className="rounded-lg border border-slate-200 bg-white px-3.5 py-2.5">
+          <span className="text-[11px] font-semibold text-slate-500">Total NK Berjalan</span>
+          <p className="mt-0.5 text-lg font-extrabold font-mono tabular-nums text-slate-900">
+            {formatNKCompact(lk.umum.nkCurrent)}
+          </p>
+          <p className="text-[10.5px] font-mono text-slate-500 truncate">
+            {lk.pakomCount} Pakom · Des{' '}
+            {lk.umum.nkDesPrev !== null ? formatNKCompact(lk.umum.nkDesPrev) : '—'}
+          </p>
+        </div>
+      </div>
+
       <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
         <CompactToolbar
           title="Lembar Kerja"
@@ -373,21 +460,23 @@ export const LembarKerjaView: React.FC<LembarKerjaViewProps> = ({
         )}
 
         {/* Main LK Data Table */}
-        <div className="overflow-y-auto overflow-x-hidden max-h-[75vh]">
-          <table className="w-full table-fixed text-left border-collapse text-[11px]">
+        <div className="overflow-auto max-h-[75vh]">
+          <table className="w-full min-w-[1060px] table-fixed text-left border-collapse text-[11px]">
             <colgroup>
-              <col className="w-[7%]" />
-              <col className="w-[22%]" />
+              <col className="w-[6%]" />
+              <col className="w-[19%]" />
+              <col className="w-[6.5%]" />
               <col className="w-[7.5%]" />
-              <col className="w-[8.5%]" />
-              <col className="w-[7.5%]" />
-              <col className="w-[6.5%]" />
-              <col className="w-[6.5%]" />
-              <col className="w-[8%]" />
-              <col className="w-[6.5%]" />
-              <col className="w-[6.5%]" />
-              <col className="w-[6.5%]" />
               <col className="w-[7%]" />
+              <col className="w-[5.5%]" />
+              <col className="w-[5.5%]" />
+              <col className="w-[7%]" />
+              <col className="w-[6%]" />
+              <col className="w-[6%]" />
+              <col className="w-[6%]" />
+              <col className="w-[6%]" />
+              <col className="w-[6%]" />
+              <col className="w-[6%]" />
             </colgroup>
             <thead className="sticky top-0 z-20 bg-slate-100 border-b border-slate-300 shadow-xs">
               <tr className="text-[10.5px] font-bold text-slate-800 select-none leading-tight">
@@ -509,7 +598,29 @@ export const LembarKerjaView: React.FC<LembarKerjaViewProps> = ({
                   className="py-2 px-1.5 text-right bg-slate-100 cursor-pointer hover:bg-slate-200/70 align-middle"
                 >
                   <span className="inline-flex items-center justify-end gap-0.5">
-                    Inflasi {renderSortIcon('INFLASI')}
+                    Inf MtM {renderSortIcon('INFLASI')}
+                  </span>
+                  <span className="block text-[9px] font-normal text-slate-500">(%)</span>
+                </th>
+                <th
+                  onClick={() => toggleSort('ANDIL_YTD')}
+                  className="py-2 px-1.5 text-right bg-slate-100 border-l border-slate-200 cursor-pointer hover:bg-slate-200/70 align-middle"
+                  title={`Prediksi Andil YtD terhadap Desember ${lk.ytdBaselineYear}`}
+                >
+                  <span className="inline-flex items-center justify-end gap-0.5">
+                    Andil YtD {renderSortIcon('ANDIL_YTD')}
+                  </span>
+                  <span className="block text-[9px] font-normal text-slate-500">
+                    vs Des &apos;{String(lk.ytdBaselineYear).slice(-2)}
+                  </span>
+                </th>
+                <th
+                  onClick={() => toggleSort('INFLASI_YTD')}
+                  className="py-2 px-1.5 text-right bg-slate-100 cursor-pointer hover:bg-slate-200/70 align-middle"
+                  title={`Prediksi Inflasi YtD terhadap Desember ${lk.ytdBaselineYear}`}
+                >
+                  <span className="inline-flex items-center justify-end gap-0.5">
+                    Inf YtD {renderSortIcon('INFLASI_YTD')}
                   </span>
                   <span className="block text-[9px] font-normal text-slate-500">(%)</span>
                 </th>
@@ -559,13 +670,26 @@ export const LembarKerjaView: React.FC<LembarKerjaViewProps> = ({
                 <td className="py-2 px-1.5 text-right tabular-nums font-bold">
                   {formatSignedPct(lk.umum.inflasi, 3)}
                 </td>
+                <td
+                  className="py-2 px-1.5 text-right tabular-nums border-l border-slate-700"
+                  title={
+                    lk.umum.nkDesPrev !== null
+                      ? `Basis NK Des ${lk.ytdBaselineYear}: Rp ${formatNK(lk.umum.nkDesPrev)}`
+                      : `Basis Des ${lk.ytdBaselineYear} belum tersedia`
+                  }
+                >
+                  {lk.umum.andilYtd !== null ? formatAndil(lk.umum.andilYtd, 4) : '—'}
+                </td>
+                <td className="py-2 px-1.5 text-right tabular-nums font-bold">
+                  {lk.umum.inflasiYtd !== null ? formatSignedPct(lk.umum.inflasiYtd, 3) : '—'}
+                </td>
               </tr>
             </thead>
 
             <tbody className="divide-y divide-slate-100">
               {filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={12} className="py-10 text-center text-slate-500">
+                  <td colSpan={14} className="py-10 text-center text-slate-500">
                     Tidak ada baris komoditas yang cocok dengan filter pencarian.
                   </td>
                 </tr>
@@ -745,13 +869,45 @@ export const LembarKerjaView: React.FC<LembarKerjaViewProps> = ({
                         {formatIndex(row.ihkCurrent, 2)}
                       </td>
 
-                      {/* Inflasi */}
+                      {/* Inflasi MtM */}
                       <td
                         className={`py-1.5 px-1.5 text-right font-mono tabular-nums font-semibold truncate ${inflasiColor(
                           row.inflasi
                         )}`}
                       >
                         {formatSignedPct(row.inflasi, 2)}
+                      </td>
+
+                      {/* Andil YtD */}
+                      <td
+                        title={
+                          row.nkDesPrev !== null
+                            ? `NK Des ${lk.ytdBaselineYear}: Rp ${formatNK(row.nkDesPrev)}${
+                                row.ihkDesPrev !== null
+                                  ? ` · IHK Des: ${formatIndex(row.ihkDesPrev, 2)}`
+                                  : ''
+                              }`
+                            : `Basis Des ${lk.ytdBaselineYear} belum tersedia`
+                        }
+                        className={`py-1.5 px-1.5 text-right font-mono tabular-nums border-l border-slate-100 truncate ${
+                          row.andilYtd === null ? 'text-slate-400' : inflasiColor(row.andilYtd)
+                        }`}
+                      >
+                        {row.andilYtd !== null ? formatAndil(row.andilYtd, 4) : '—'}
+                      </td>
+
+                      {/* Inflasi YtD */}
+                      <td
+                        title={
+                          row.nkDesPrev !== null
+                            ? `NK Des ${lk.ytdBaselineYear}: Rp ${formatNK(row.nkDesPrev)}`
+                            : `Basis Des ${lk.ytdBaselineYear} belum tersedia`
+                        }
+                        className={`py-1.5 px-1.5 text-right font-mono tabular-nums font-semibold truncate ${
+                          row.inflasiYtd === null ? 'text-slate-400' : inflasiColor(row.inflasiYtd)
+                        }`}
+                      >
+                        {row.inflasiYtd !== null ? formatSignedPct(row.inflasiYtd, 2) : '—'}
                       </td>
                     </tr>
                   );

@@ -29,6 +29,7 @@ import {
 function buildLKSheetAoA(result: RegionLKResult, period: PeriodSelection): unknown[][] {
   const prevLabel = getPrevMonthLabel(period);
   const currLabel = getCurrentMonthLabel(period);
+  const desLabel = `Des ${result.ytdBaselineYear}`;
   const { umum } = result;
 
   const summaryRow: unknown[] = [
@@ -44,6 +45,10 @@ function buildLKSheetAoA(result: RegionLKResult, period: PeriodSelection): unkno
     Number(umum.ihkPrev.toFixed(4)),
     Number(umum.ihkCurrent.toFixed(4)),
     Number(umum.inflasi.toFixed(6)),
+    umum.nkDesPrev !== null ? Number(umum.nkDesPrev.toFixed(2)) : '',
+    umum.ihkDesPrev !== null ? Number(umum.ihkDesPrev.toFixed(4)) : '',
+    umum.andilYtd !== null ? Number(umum.andilYtd.toFixed(6)) : '',
+    umum.inflasiYtd !== null ? Number(umum.inflasiYtd.toFixed(6)) : '',
   ];
 
   const headerRow: unknown[] = [
@@ -56,10 +61,14 @@ function buildLKSheetAoA(result: RegionLKResult, period: PeriodSelection): unkno
     `%NK Thd Total ${prevLabel}`,
     `%NK Thd Total ${currLabel}`,
     `RH ${currLabel}`,
-    'Andil Inflasi',
+    'Andil MtM (%)',
     `IHK ${prevLabel}`,
     `IHK ${currLabel}`,
     'Inflasi MtM (%)',
+    `NK ${desLabel}`,
+    `IHK ${desLabel}`,
+    'Andil YtD (%)',
+    'Inflasi YtD (%)',
   ];
 
   const levelLabel = (flag: number) => {
@@ -83,6 +92,10 @@ function buildLKSheetAoA(result: RegionLKResult, period: PeriodSelection): unkno
     Number(r.ihkPrev.toFixed(6)),
     Number(r.ihkCurrent.toFixed(6)),
     Number(r.inflasi.toFixed(6)),
+    r.nkDesPrev !== null ? Number(r.nkDesPrev.toFixed(2)) : '',
+    r.ihkDesPrev !== null ? Number(r.ihkDesPrev.toFixed(4)) : '',
+    r.andilYtd !== null ? Number(r.andilYtd.toFixed(6)) : '',
+    r.inflasiYtd !== null ? Number(r.inflasiYtd.toFixed(6)) : '',
   ]);
 
   return [
@@ -108,6 +121,10 @@ function applyColumnWidths(ws: XLSX.WorkSheet) {
     { wch: 14 },
     { wch: 14 },
     { wch: 14 },
+    { wch: 18 },
+    { wch: 14 },
+    { wch: 15 },
+    { wch: 15 },
   ];
 }
 
@@ -131,6 +148,7 @@ export function exportAllRegionsWorkbook(
   const wb = XLSX.utils.book_new();
   const prevLabel = getPrevMonthLabel(period);
   const currLabel = getCurrentMonthLabel(period);
+  const desYear = allResults['6100'].ytdBaselineYear;
 
   const summaryAoA: unknown[][] = [
     [`RINGKASAN MONITORING INFLASI KALIMANTAN BARAT (6100) & 5 KAB/KOTA — ${formatPeriodLabel(period).toUpperCase()}`],
@@ -147,6 +165,8 @@ export function exportAllRegionsWorkbook(
       `IHK ${currLabel}`,
       'RH Agregat',
       'Inflasi MtM (%)',
+      `IHK Des ${desYear}`,
+      'Prediksi Inflasi YtD (%)',
     ],
     ...REGIONS.map((reg) => {
       const res = allResults[reg.code];
@@ -163,6 +183,8 @@ export function exportAllRegionsWorkbook(
         Number(u.ihkCurrent.toFixed(4)),
         Number(u.rhCurrent.toFixed(6)),
         Number(u.inflasi.toFixed(6)),
+        u.ihkDesPrev !== null ? Number(u.ihkDesPrev.toFixed(4)) : '',
+        u.inflasiYtd !== null ? Number(u.inflasiYtd.toFixed(6)) : '',
       ];
     }),
   ];
@@ -180,6 +202,8 @@ export function exportAllRegionsWorkbook(
     { wch: 14 },
     { wch: 14 },
     { wch: 15 },
+    { wch: 14 },
+    { wch: 20 },
   ];
   XLSX.utils.book_append_sheet(wb, summaryWs, 'Ringkasan_Kalbar');
 
@@ -195,7 +219,14 @@ export function exportAllRegionsWorkbook(
   XLSX.writeFile(wb, `LK_IHK_Kalbar_6100_Lengkap_${slug}.xlsx`);
 }
 
-export type JejerMetricExport = 'andil' | 'andilBps' | 'inflasi' | 'rh' | 'ihk';
+export type JejerMetricExport =
+  | 'andil'
+  | 'andilBps'
+  | 'inflasi'
+  | 'andilYtd'
+  | 'inflasiYtd'
+  | 'rh'
+  | 'ihk';
 
 export function exportTabelJejerWorkbook(
   rows: TabelJejerRow[],
@@ -205,9 +236,11 @@ export function exportTabelJejerWorkbook(
 ): void {
   const wb = XLSX.utils.book_new();
   const labelMap: Record<JejerMetricExport, string> = {
-    andil: 'Andil Inflasi (%)',
-    andilBps: 'Andil Inflasi (bps / ×100)',
+    andil: 'Andil Inflasi MtM (%)',
+    andilBps: 'Andil Inflasi MtM (bps / ×100)',
     inflasi: 'Inflasi MtM (%)',
+    andilYtd: 'Prediksi Andil YtD (%)',
+    inflasiYtd: 'Prediksi Inflasi YtD (%)',
     rh: 'Relatif Harga (RH)',
     ihk: 'IHK Berjalan',
   };
@@ -220,11 +253,15 @@ export function exportTabelJejerWorkbook(
       ? rows.filter((r) => r.cells[allowedRegion]?.inPakom)
       : rows;
 
+  const isYtdMetric = metric === 'andilYtd' || metric === 'inflasiYtd';
+
   const getCellVal = (cell: TabelJejerRow['cells'][RegionCode]): string | number => {
     if (!cell.inPakom) return '-';
     if (metric === 'andil') return Number((cell.andilInflasi ?? 0).toFixed(6));
     if (metric === 'andilBps') return Number(((cell.andilInflasi ?? 0) * 100).toFixed(4));
     if (metric === 'inflasi') return Number((cell.inflasi ?? 0).toFixed(6));
+    if (metric === 'andilYtd') return cell.andilYtd !== null ? Number(cell.andilYtd.toFixed(6)) : '-';
+    if (metric === 'inflasiYtd') return cell.inflasiYtd !== null ? Number(cell.inflasiYtd.toFixed(6)) : '-';
     if (metric === 'rh') return Number((cell.rhCurrent ?? 100).toFixed(6));
     return Number((cell.ihkCurrent ?? 0).toFixed(4));
   };
@@ -236,7 +273,18 @@ export function exportTabelJejerWorkbook(
       ).toUpperCase()}`,
     ],
     allowedRegion && allowedRegion !== '6100'
-      ? ['Kode', 'Komoditas / Hierarki', 'Level', 'Andil (%)', 'Andil (bps)', 'Inflasi MtM (%)', 'RH (N)', 'IHK (N)']
+      ? [
+          'Kode',
+          'Komoditas / Hierarki',
+          'Level',
+          'Andil MtM (%)',
+          'Andil MtM (bps)',
+          'Inflasi MtM (%)',
+          'Andil YtD (%)',
+          'Inflasi YtD (%)',
+          'RH (N)',
+          'IHK (N)',
+        ]
       : [
           'Kode',
           'Komoditas / Hierarki',
@@ -258,6 +306,12 @@ export function exportTabelJejerWorkbook(
             Number((r.cells[allowedRegion]?.andilInflasi ?? 0).toFixed(6)),
             Number(((r.cells[allowedRegion]?.andilInflasi ?? 0) * 100).toFixed(4)),
             Number((r.cells[allowedRegion]?.inflasi ?? 0).toFixed(6)),
+            r.cells[allowedRegion]?.andilYtd !== null && r.cells[allowedRegion]?.andilYtd !== undefined
+              ? Number((r.cells[allowedRegion]!.andilYtd as number).toFixed(6))
+              : '-',
+            r.cells[allowedRegion]?.inflasiYtd !== null && r.cells[allowedRegion]?.inflasiYtd !== undefined
+              ? Number((r.cells[allowedRegion]!.inflasiYtd as number).toFixed(6))
+              : '-',
             Number((r.cells[allowedRegion]?.rhCurrent ?? 100).toFixed(6)),
             Number((r.cells[allowedRegion]?.ihkCurrent ?? 0).toFixed(4)),
           ]
@@ -266,9 +320,9 @@ export function exportTabelJejerWorkbook(
             r.nama,
             r.flag === 0 ? 'UMUM' : r.flag === 1 ? 'KELOMPOK' : r.flag === 2 ? 'SUBKELOMPOK' : 'KOMODITAS',
             ...columnsToExport.map((c) => getCellVal(r.cells[c])),
-            r.upCount,
-            r.downCount,
-            r.flatCount,
+            isYtdMetric ? r.upCountYtd : r.upCount,
+            isYtdMetric ? r.downCountYtd : r.downCount,
+            isYtdMetric ? r.flatCountYtd : r.flatCount,
           ]
     ),
   ];
@@ -284,7 +338,7 @@ export function exportTabelJejerWorkbook(
     { wch: 14 },
     { wch: 14 },
     { wch: 15 },
-    { wch: 10 },
+    { wch: 14 },
     { wch: 10 },
     { wch: 10 },
   ];

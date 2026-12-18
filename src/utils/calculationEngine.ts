@@ -34,12 +34,20 @@ export function buildMergedHierarchy(
   });
 }
 
+export interface YtdCalculationContext {
+  nkDesPrevMap: Record<string, number>;
+  nkCurrForYtdMap: Record<string, number>;
+  nk0ForYtdMap?: Record<string, number>;
+  ytdRegionsReadyCount: number;
+}
+
 export function buildLKFromCommodityTotals(
   regionCode: RegionCode,
   period: PeriodSelection,
   commodityValues: Record<string, { nk0: number; nkPrev: number; nkCurrent: number }>,
   allNodes: HierarchyNodeMeta[],
-  activeCommodityCodes: Set<string>
+  activeCommodityCodes: Set<string>,
+  ytdContext?: YtdCalculationContext
 ): RegionLKResult {
   const regionInfo = getRegionInfo(regionCode);
 
@@ -48,9 +56,16 @@ export function buildLKFromCommodityTotals(
   const activeSubkelompok = new Set<string>();
   const activeKelompok = new Set<string>();
 
+  const hasYtdBaseline = Boolean(ytdContext && ytdContext.ytdRegionsReadyCount > 0);
+  const subkelompokYtdSums = new Map<string, { nkDesPrev: number; nkCurr: number; nk0: number }>();
+  const kelompokYtdSums = new Map<string, { nkDesPrev: number; nkCurr: number; nk0: number }>();
+
   let totalNk0 = 0;
   let totalNkPrev = 0;
   let totalNkCurrent = 0;
+  let totalNkDesPrev = 0;
+  let totalNkCurrYtd = 0;
+  let totalNk0Ytd = 0;
 
   for (const node of allNodes) {
     if (node.flag !== 3) continue;
@@ -60,6 +75,20 @@ export function buildLKFromCommodityTotals(
     totalNk0 += val.nk0;
     totalNkPrev += val.nkPrev;
     totalNkCurrent += val.nkCurrent;
+
+    const nkDesVal = hasYtdBaseline ? (ytdContext!.nkDesPrevMap[node.kode] ?? 0) : 0;
+    const nkCurrYtdVal =
+      hasYtdBaseline && nkDesVal > 0 ? (ytdContext!.nkCurrForYtdMap[node.kode] ?? 0) : 0;
+    const nk0YtdVal =
+      hasYtdBaseline && nkDesVal > 0
+        ? (ytdContext!.nk0ForYtdMap?.[node.kode] ?? val.nk0)
+        : 0;
+
+    if (nkDesVal > 0) {
+      totalNkDesPrev += nkDesVal;
+      totalNkCurrYtd += nkCurrYtdVal;
+      totalNk0Ytd += nk0YtdVal;
+    }
 
     if (node.subkelompokCode) {
       activeSubkelompok.add(node.subkelompokCode);
@@ -72,6 +101,18 @@ export function buildLKFromCommodityTotals(
       prevSub.nkPrev += val.nkPrev;
       prevSub.nkCurrent += val.nkCurrent;
       subkelompokSums.set(node.subkelompokCode, prevSub);
+
+      if (nkDesVal > 0) {
+        const prevSubYtd = subkelompokYtdSums.get(node.subkelompokCode) ?? {
+          nkDesPrev: 0,
+          nkCurr: 0,
+          nk0: 0,
+        };
+        prevSubYtd.nkDesPrev += nkDesVal;
+        prevSubYtd.nkCurr += nkCurrYtdVal;
+        prevSubYtd.nk0 += nk0YtdVal;
+        subkelompokYtdSums.set(node.subkelompokCode, prevSubYtd);
+      }
     }
 
     if (node.kelompokCode) {
@@ -85,6 +126,18 @@ export function buildLKFromCommodityTotals(
       prevKel.nkPrev += val.nkPrev;
       prevKel.nkCurrent += val.nkCurrent;
       kelompokSums.set(node.kelompokCode, prevKel);
+
+      if (nkDesVal > 0) {
+        const prevKelYtd = kelompokYtdSums.get(node.kelompokCode) ?? {
+          nkDesPrev: 0,
+          nkCurr: 0,
+          nk0: 0,
+        };
+        prevKelYtd.nkDesPrev += nkDesVal;
+        prevKelYtd.nkCurr += nkCurrYtdVal;
+        prevKelYtd.nk0 += nk0YtdVal;
+        kelompokYtdSums.set(node.kelompokCode, prevKelYtd);
+      }
     }
   }
 
@@ -92,7 +145,8 @@ export function buildLKFromCommodityTotals(
     node: HierarchyNodeMeta,
     nk0: number,
     nkPrev: number,
-    nkCurrent: number
+    nkCurrent: number,
+    ytdVals?: { nkDesPrev: number; nkCurr: number; nk0: number }
   ): LKCalculatedRow => {
     const pctNkPrev = totalNkPrev > 0 ? (nkPrev / totalNkPrev) * 100 : 0;
     const pctNkCurrent = totalNkCurrent > 0 ? (nkCurrent / totalNkCurrent) * 100 : 0;
@@ -101,6 +155,16 @@ export function buildLKFromCommodityTotals(
     const ihkCurrent = nk0 > 0 ? (nkCurrent / nk0) * 100 : 0;
     const inflasi = nkPrev > 0 ? ((nkCurrent / nkPrev) - 1) * 100 : 0;
     const andilInflasi = totalNkPrev > 0 ? ((nkCurrent - nkPrev) / totalNkPrev) * 100 : 0;
+
+    const nkDesVal = ytdVals && ytdVals.nkDesPrev > 0 ? ytdVals.nkDesPrev : null;
+    const ihkDesPrev =
+      nkDesVal !== null && ytdVals && ytdVals.nk0 > 0 ? (nkDesVal / ytdVals.nk0) * 100 : null;
+    const inflasiYtd =
+      nkDesVal !== null && ytdVals ? ((ytdVals.nkCurr / nkDesVal) - 1) * 100 : null;
+    const andilYtd =
+      nkDesVal !== null && ytdVals && totalNkDesPrev > 0
+        ? ((ytdVals.nkCurr - nkDesVal) / totalNkDesPrev) * 100
+        : null;
 
     return {
       kode: node.kode,
@@ -121,6 +185,10 @@ export function buildLKFromCommodityTotals(
       ihkPrev,
       ihkCurrent,
       inflasi,
+      nkDesPrev: nkDesVal,
+      ihkDesPrev,
+      andilYtd,
+      inflasiYtd,
     };
   };
 
@@ -132,20 +200,37 @@ export function buildLKFromCommodityTotals(
 
   for (const node of allNodes) {
     let vals = { nk0: 0, nkPrev: 0, nkCurrent: 0 };
+    let ytdVals: { nkDesPrev: number; nkCurr: number; nk0: number } | undefined;
+
     if (node.flag === 0) {
       vals = { nk0: totalNk0, nkPrev: totalNkPrev, nkCurrent: totalNkCurrent };
+      if (hasYtdBaseline && totalNkDesPrev > 0) {
+        ytdVals = { nkDesPrev: totalNkDesPrev, nkCurr: totalNkCurrYtd, nk0: totalNk0Ytd };
+      }
     } else if (node.flag === 1) {
       if (!activeKelompok.has(node.kode)) continue;
       vals = kelompokSums.get(node.kode) ?? vals;
+      if (hasYtdBaseline) ytdVals = kelompokYtdSums.get(node.kode);
     } else if (node.flag === 2) {
       if (!activeSubkelompok.has(node.kode)) continue;
       vals = subkelompokSums.get(node.kode) ?? vals;
+      if (hasYtdBaseline) ytdVals = subkelompokYtdSums.get(node.kode);
     } else {
       if (!activeCommodityCodes.has(node.kode)) continue;
       vals = commodityValues[node.kode] ?? vals;
+      if (hasYtdBaseline) {
+        const d = ytdContext!.nkDesPrevMap[node.kode] ?? 0;
+        if (d > 0) {
+          ytdVals = {
+            nkDesPrev: d,
+            nkCurr: ytdContext!.nkCurrForYtdMap[node.kode] ?? 0,
+            nk0: ytdContext!.nk0ForYtdMap?.[node.kode] ?? vals.nk0,
+          };
+        }
+      }
     }
 
-    const row = computeRowMetrics(node, vals.nk0, vals.nkPrev, vals.nkCurrent);
+    const row = computeRowMetrics(node, vals.nk0, vals.nkPrev, vals.nkCurrent, ytdVals);
     rows.push(row);
 
     if (node.flag === 0) umumRow = row;
@@ -170,7 +255,17 @@ export function buildLKFromCommodityTotals(
     regionCode,
     regionName: regionInfo.name,
     period,
-    umum: umumRow ?? computeRowMetrics(fallbackRoot, totalNk0, totalNkPrev, totalNkCurrent),
+    umum:
+      umumRow ??
+      computeRowMetrics(
+        fallbackRoot,
+        totalNk0,
+        totalNkPrev,
+        totalNkCurrent,
+        hasYtdBaseline && totalNkDesPrev > 0
+          ? { nkDesPrev: totalNkDesPrev, nkCurr: totalNkCurrYtd, nk0: totalNk0Ytd }
+          : undefined
+      ),
     rows,
     commodities,
     kelompokList,
@@ -178,6 +273,9 @@ export function buildLKFromCommodityTotals(
     topInflation: positiveContributors,
     topDeflation: negativeContributors,
     pakomCount: activeCommodityCodes.size,
+    hasYtdBaseline: hasYtdBaseline && totalNkDesPrev > 0,
+    ytdBaselineYear: period.year - 1,
+    ytdRegionsReadyCount: ytdContext?.ytdRegionsReadyCount ?? 0,
   };
 }
 
@@ -185,34 +283,70 @@ export function calculateRegionLK(
   regionCode: KabKotaCode,
   period: PeriodSelection,
   inputs: Record<string, CommodityInputRow>,
-  allNodes: HierarchyNodeMeta[]
+  allNodes: HierarchyNodeMeta[],
+  desPrevNkMap?: Record<string, number>
 ): RegionLKResult {
   const commodityValues: Record<string, { nk0: number; nkPrev: number; nkCurrent: number }> = {};
   const activeCodes = new Set<string>();
+  const nkDesPrevMap: Record<string, number> = {};
+  const nkCurrForYtdMap: Record<string, number> = {};
+  let hasDesData = false;
 
   for (const node of allNodes) {
     if (node.flag !== 3) continue;
     const item = inputs[node.kode];
     if (!item) continue;
     activeCodes.add(node.kode);
+    const nkCurr = item.nkPrev * (item.rhCurrent / 100);
     commodityValues[node.kode] = {
       nk0: item.nk0,
       nkPrev: item.nkPrev,
-      nkCurrent: item.nkPrev * (item.rhCurrent / 100),
+      nkCurrent: nkCurr,
     };
+
+    const desVal = desPrevNkMap?.[node.kode];
+    if (desVal !== undefined && Number.isFinite(desVal) && desVal > 0) {
+      hasDesData = true;
+      nkDesPrevMap[node.kode] = desVal;
+      nkCurrForYtdMap[node.kode] = nkCurr;
+    }
   }
 
-  return buildLKFromCommodityTotals(regionCode, period, commodityValues, allNodes, activeCodes);
+  return buildLKFromCommodityTotals(
+    regionCode,
+    period,
+    commodityValues,
+    allNodes,
+    activeCodes,
+    hasDesData
+      ? {
+          nkDesPrevMap,
+          nkCurrForYtdMap,
+          ytdRegionsReadyCount: 1,
+        }
+      : undefined
+  );
 }
 
 export function calculateProvince6100(
   period: PeriodSelection,
   kabKotaInputs: Record<KabKotaCode, Record<string, CommodityInputRow>>,
-  allNodes: HierarchyNodeMeta[]
+  allNodes: HierarchyNodeMeta[],
+  desPrevNkByRegion: Partial<Record<KabKotaCode, Record<string, number>>> = {}
 ): RegionLKResult {
   const aggregatedCommodities: Record<string, { nk0: number; nkPrev: number; nkCurrent: number }> =
     {};
   const unionCodes = new Set<string>();
+
+  const readyYtdRegions = KAB_KOTA_CODES.filter((code) => {
+    const m = desPrevNkByRegion[code];
+    return Boolean(m && Object.keys(m).length > 0);
+  });
+  const readyYtdSet = new Set<KabKotaCode>(readyYtdRegions);
+
+  const nkDesPrevMap: Record<string, number> = {};
+  const nkCurrForYtdMap: Record<string, number> = {};
+  const nk0ForYtdMap: Record<string, number> = {};
 
   for (const node of allNodes) {
     if (node.flag !== 3) continue;
@@ -221,13 +355,27 @@ export function calculateProvince6100(
     let sumNkCurrent = 0;
     let hasAny = false;
 
+    let sumDesPrev = 0;
+    let sumCurrYtd = 0;
+    let sumNk0Ytd = 0;
+
     for (const code of KAB_KOTA_CODES) {
       const item = kabKotaInputs[code]?.[node.kode];
       if (item) {
         hasAny = true;
+        const nkCurr = item.nkPrev * (item.rhCurrent / 100);
         sumNk0 += item.nk0;
         sumNkPrev += item.nkPrev;
-        sumNkCurrent += item.nkPrev * (item.rhCurrent / 100);
+        sumNkCurrent += nkCurr;
+
+        if (readyYtdSet.has(code)) {
+          const desVal = desPrevNkByRegion[code]?.[node.kode] ?? 0;
+          if (desVal > 0) {
+            sumDesPrev += desVal;
+            sumCurrYtd += nkCurr;
+            sumNk0Ytd += item.nk0;
+          }
+        }
       }
     }
 
@@ -238,16 +386,36 @@ export function calculateProvince6100(
         nkPrev: sumNkPrev,
         nkCurrent: sumNkCurrent,
       };
+      if (sumDesPrev > 0) {
+        nkDesPrevMap[node.kode] = sumDesPrev;
+        nkCurrForYtdMap[node.kode] = sumCurrYtd;
+        nk0ForYtdMap[node.kode] = sumNk0Ytd;
+      }
     }
   }
 
-  return buildLKFromCommodityTotals('6100', period, aggregatedCommodities, allNodes, unionCodes);
+  return buildLKFromCommodityTotals(
+    '6100',
+    period,
+    aggregatedCommodities,
+    allNodes,
+    unionCodes,
+    readyYtdRegions.length > 0
+      ? {
+          nkDesPrevMap,
+          nkCurrForYtdMap,
+          nk0ForYtdMap,
+          ytdRegionsReadyCount: readyYtdRegions.length,
+        }
+      : undefined
+  );
 }
 
 export function calculateAllRegions(
   period: PeriodSelection,
   kabKotaInputs: Record<KabKotaCode, Record<string, CommodityInputRow>>,
-  customHierarchyNodes: Record<string, HierarchyNodeMeta> = {}
+  customHierarchyNodes: Record<string, HierarchyNodeMeta> = {},
+  desPrevNkByRegion: Partial<Record<KabKotaCode, Record<string, number>>> = {}
 ): {
   allNodes: HierarchyNodeMeta[];
   results: Record<RegionCode, RegionLKResult>;
@@ -257,9 +425,15 @@ export function calculateAllRegions(
   const results = {} as Record<RegionCode, RegionLKResult>;
 
   for (const code of KAB_KOTA_CODES) {
-    results[code] = calculateRegionLK(code, period, kabKotaInputs[code] ?? {}, allNodes);
+    results[code] = calculateRegionLK(
+      code,
+      period,
+      kabKotaInputs[code] ?? {},
+      allNodes,
+      desPrevNkByRegion[code]
+    );
   }
-  results['6100'] = calculateProvince6100(period, kabKotaInputs, allNodes);
+  results['6100'] = calculateProvince6100(period, kabKotaInputs, allNodes, desPrevNkByRegion);
 
   // Build lookup maps per region for Tabel Jejer
   const rowMaps: Record<RegionCode, Map<string, LKCalculatedRow>> = {
@@ -278,6 +452,8 @@ export function calculateAllRegions(
     rhCurrent: null,
     ihkCurrent: null,
     nkCurrent: null,
+    andilYtd: null,
+    inflasiYtd: null,
   };
 
   const allRegionsList: RegionCode[] = ['6106', '6107', '6111', '6171', '6172', '6100'];
@@ -288,6 +464,9 @@ export function calculateAllRegions(
     let upCount = 0;
     let downCount = 0;
     let flatCount = 0;
+    let upCountYtd = 0;
+    let downCountYtd = 0;
+    let flatCountYtd = 0;
     let activeRegionCount = 0;
 
     for (const rCode of allRegionsList) {
@@ -302,12 +481,20 @@ export function calculateAllRegions(
           rhCurrent: match.rhCurrent,
           ihkCurrent: match.ihkCurrent,
           nkCurrent: match.nkCurrent,
+          andilYtd: match.andilYtd,
+          inflasiYtd: match.inflasiYtd,
         };
         if (rCode !== '6100') {
           activeRegionCount++;
           if (match.inflasi > 0.0001) upCount++;
           else if (match.inflasi < -0.0001) downCount++;
           else flatCount++;
+
+          if (match.inflasiYtd !== null) {
+            if (match.inflasiYtd > 0.0001) upCountYtd++;
+            else if (match.inflasiYtd < -0.0001) downCountYtd++;
+            else flatCountYtd++;
+          }
         }
       }
     }
@@ -322,6 +509,9 @@ export function calculateAllRegions(
       upCount,
       downCount,
       flatCount,
+      upCountYtd,
+      downCountYtd,
+      flatCountYtd,
       activeRegionCount,
     });
   }

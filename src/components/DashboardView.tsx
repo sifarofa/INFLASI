@@ -45,12 +45,24 @@ interface DashboardViewProps {
 type DirectionFilter = 'ALL' | 'MOVED' | 'POSITIVE' | 'NEGATIVE';
 type LevelView = 'COMMODITY' | 'KELOMPOK' | 'SUBKELOMPOK';
 type ProvinsiSortKey = 'CODE' | 'NAMA' | 'ARAH' | RegionCode;
-type KabKotaSortKey = 'CODE' | 'NAMA' | 'ANDIL' | 'ANDIL_BPS' | 'INFLASI' | 'RH' | 'IHK' | 'ARAH';
+type KabKotaSortKey =
+  | 'CODE'
+  | 'NAMA'
+  | 'ANDIL'
+  | 'ANDIL_BPS'
+  | 'INFLASI'
+  | 'ANDIL_YTD'
+  | 'INFLASI_YTD'
+  | 'RH'
+  | 'IHK'
+  | 'ARAH';
 
 const METRIC_OPTIONS: Array<{ id: JejerMetricExport; label: string; title: string }> = [
-  { id: 'andil', label: 'Andil %', title: 'Andil Inflasi (%)' },
-  { id: 'andilBps', label: 'bps', title: 'Andil Inflasi (bps / ×100)' },
+  { id: 'andil', label: 'Andil %', title: 'Andil Inflasi MtM (%)' },
+  { id: 'andilBps', label: 'bps', title: 'Andil Inflasi MtM (bps / ×100)' },
   { id: 'inflasi', label: 'Inf %', title: 'Inflasi MtM (%)' },
+  { id: 'andilYtd', label: 'Andil YtD', title: 'Prediksi Andil YtD (% vs Des T-1)' },
+  { id: 'inflasiYtd', label: 'Inf YtD', title: 'Prediksi Inflasi YtD (% vs Des T-1)' },
   { id: 'rh', label: 'RH', title: 'Relatif Harga (RH)' },
   { id: 'ihk', label: 'IHK', title: 'Indeks Harga Konsumen (IHK)' },
 ];
@@ -143,12 +155,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     });
   };
 
+  const isYtdMetric = metric === 'andilYtd' || metric === 'inflasiYtd';
+
   const getNumericVal = (row: TabelJejerRow, rCode: RegionCode): number | null => {
     const cell = row.cells[rCode];
     if (!cell || !cell.inPakom) return null;
     if (metric === 'andil') return cell.andilInflasi ?? 0;
     if (metric === 'andilBps') return (cell.andilInflasi ?? 0) * 100;
     if (metric === 'inflasi') return cell.inflasi ?? 0;
+    if (metric === 'andilYtd') return cell.andilYtd;
+    if (metric === 'inflasiYtd') return cell.inflasiYtd;
     if (metric === 'rh') return cell.rhCurrent ?? 100;
     return cell.ihkCurrent ?? 0;
   };
@@ -171,12 +187,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       if (directionFilter !== 'ALL') {
         const hasMovement = activeRegionColumns.some((c) => {
           const cell = row.cells[c];
-          return cell.inPakom && Math.abs(cell.andilInflasi ?? 0) > 0.000001;
+          const val = isYtdMetric ? cell.andilYtd : cell.andilInflasi;
+          return cell.inPakom && val !== null && Math.abs(val) > 0.000001;
         });
-        const kalbarAndil = row.cells['6100']?.andilInflasi ?? 0;
+        const kalbarVal = isYtdMetric
+          ? row.cells['6100']?.andilYtd ?? null
+          : row.cells['6100']?.andilInflasi ?? null;
         if (directionFilter === 'MOVED' && !hasMovement) return false;
-        if (directionFilter === 'POSITIVE' && kalbarAndil <= 0.000001) return false;
-        if (directionFilter === 'NEGATIVE' && kalbarAndil >= -0.000001) return false;
+        if (directionFilter === 'POSITIVE' && (kalbarVal === null || kalbarVal <= 0.000001)) {
+          return false;
+        }
+        if (directionFilter === 'NEGATIVE' && (kalbarVal === null || kalbarVal >= -0.000001)) {
+          return false;
+        }
       }
       return true;
     });
@@ -193,8 +216,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           : b.nama.localeCompare(a.nama);
       }
       if (provSort.sortKey === 'ARAH') {
-        const scoreA = a.upCount - a.downCount;
-        const scoreB = b.upCount - b.downCount;
+        const scoreA = isYtdMetric ? a.upCountYtd - a.downCountYtd : a.upCount - a.downCount;
+        const scoreB = isYtdMetric ? b.upCountYtd - b.downCountYtd : b.upCount - b.downCount;
         if (scoreA !== scoreB) {
           return provSort.sortDir === 'desc' ? scoreB - scoreA : scoreA - scoreB;
         }
@@ -218,6 +241,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     provSort.sortKey,
     provSort.sortDir,
     metric,
+    isYtdMetric,
   ]);
 
   // Kab/Kota: strictly scoped single-region rows
@@ -258,15 +282,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           ? a.nama.localeCompare(b.nama)
           : b.nama.localeCompare(a.nama);
       }
-      const getVal = (r: typeof a): number => {
+      const getVal = (r: typeof a): number | null => {
         if (kabSort.sortKey === 'ANDIL') return r.andilInflasi;
         if (kabSort.sortKey === 'ANDIL_BPS') return r.andilInflasi * 100;
         if (kabSort.sortKey === 'INFLASI' || kabSort.sortKey === 'ARAH') return r.inflasi;
+        if (kabSort.sortKey === 'ANDIL_YTD') return r.andilYtd;
+        if (kabSort.sortKey === 'INFLASI_YTD') return r.inflasiYtd;
         if (kabSort.sortKey === 'RH') return r.rhCurrent;
         return r.ihkCurrent;
       };
       const va = getVal(a);
       const vb = getVal(b);
+      if (va === null && vb === null) return a.kode.localeCompare(b.kode);
+      if (va === null) return 1;
+      if (vb === null) return -1;
       if (va === vb) return a.kode.localeCompare(b.kode);
       return kabSort.sortDir === 'desc' ? vb - va : va - vb;
     });
@@ -289,18 +318,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return dir === 'asc' ? <ArrowUp className={cls} /> : <ArrowDown className={cls} />;
   };
 
+  const ytdBaselineYear = results['6100'].ytdBaselineYear;
+
   const metricGroupTitle: Record<JejerMetricExport, string> = {
-    andil: `Andil Inflasi (%) — ${periodShort}`,
-    andilBps: `Andil Inflasi (bps) — ${periodShort}`,
+    andil: `Andil Inflasi MtM (%) — ${periodShort}`,
+    andilBps: `Andil Inflasi MtM (bps) — ${periodShort}`,
     inflasi: `Inflasi MtM (%) — ${periodShort}`,
+    andilYtd: `Prediksi Andil YtD (%) — s.d. ${periodShort} (vs Des ${ytdBaselineYear})`,
+    inflasiYtd: `Prediksi Inflasi YtD (%) — s.d. ${periodShort} (vs Des ${ytdBaselineYear})`,
     rh: `Relatif Harga (RH) — ${periodShort}`,
     ihk: `Indeks Harga Konsumen (IHK) — ${periodShort}`,
   };
 
   const formatCellDisplay = (val: number | null): string => {
-    if (val === null) return '-';
+    if (val === null) return '—';
     if (metric === 'rh' || metric === 'ihk') return formatNumber(val, 2);
-    const zeroTol = metric === 'andil' ? 0.00005 : 0.0001;
+    const zeroTol = metric === 'andil' || metric === 'andilYtd' ? 0.00005 : 0.0001;
     if (Math.abs(val) < zeroTol) return '0';
     return formatNumber(val, 4);
   };
@@ -314,7 +347,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       return `text-slate-600 ${baseBg}`;
     }
     if (metric === 'ihk') return `text-slate-900 font-medium ${baseBg}`;
-    const tol = metric === 'andil' ? 0.00005 : 0.0001;
+    const tol = metric === 'andil' || metric === 'andilYtd' ? 0.00005 : 0.0001;
     if (val > tol) return `text-rose-700 ${isKalbarCol ? 'bg-slate-50 font-bold' : 'font-semibold'}`;
     if (val < -tol) return `text-emerald-700 ${isKalbarCol ? 'bg-slate-50 font-bold' : 'font-semibold'}`;
     return `text-slate-400 ${baseBg}`;
@@ -390,6 +423,42 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </p>
 
                 <div
+                  className="mt-1 flex items-center justify-between gap-1 text-[10.5px] font-mono tabular-nums"
+                  title={
+                    res.umum.inflasiYtd === null
+                      ? `Data Lembar Kerja Desember ${res.ytdBaselineYear} belum tersimpan di database`
+                      : isProv
+                      ? `Prediksi Inflasi YtD vs Des ${res.ytdBaselineYear} (${res.ytdRegionsReadyCount}/5 Kab/Kota tersedia)`
+                      : `Prediksi Inflasi YtD terhadap Des ${res.ytdBaselineYear}`
+                  }
+                >
+                  <span className={isProv ? 'text-slate-400' : 'text-slate-500'}>
+                    YtD &apos;{String(res.ytdBaselineYear).slice(-2)}
+                  </span>
+                  <span
+                    className={`font-bold ${
+                      res.umum.inflasiYtd === null
+                        ? isProv
+                          ? 'text-slate-500'
+                          : 'text-slate-400'
+                        : res.umum.inflasiYtd > 0.0005
+                        ? isProv
+                          ? 'text-rose-300'
+                          : 'text-rose-700'
+                        : res.umum.inflasiYtd < -0.0005
+                        ? isProv
+                          ? 'text-emerald-300'
+                          : 'text-emerald-700'
+                        : isProv
+                        ? 'text-slate-200'
+                        : 'text-slate-700'
+                    }`}
+                  >
+                    {res.umum.inflasiYtd !== null ? formatSignedPct(res.umum.inflasiYtd, 2) : '—'}
+                  </span>
+                </div>
+
+                <div
                   className={`mt-1.5 pt-1.5 border-t flex items-center justify-between text-[10.5px] font-mono tabular-nums ${
                     isProv ? 'border-slate-700 text-slate-300' : 'border-slate-100 text-slate-500'
                   }`}
@@ -402,7 +471,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           })}
         </section>
       ) : (
-        <section className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+        <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
           <div className="rounded-lg border border-slate-900 bg-slate-900 text-white px-4 py-3">
             <span className="text-[11px] font-mono font-semibold text-slate-300">
               {regionMeta.code} · {regionMeta.name}
@@ -415,6 +484,37 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               {formatSignedPct(scopedResult.umum.inflasi, 3)}
             </p>
             <p className="mt-0.5 text-[11px] text-slate-300">Inflasi MtM ({periodShort})</p>
+          </div>
+
+          <div
+            className="rounded-lg border border-slate-200 bg-white px-4 py-3"
+            title={
+              scopedResult.hasYtdBaseline
+                ? `Dihitung otomatis dari NK Des ${scopedResult.ytdBaselineYear} di database`
+                : `Simpan/unggah LK Des ${scopedResult.ytdBaselineYear} di Kelola Data untuk mengaktifkan prediksi YtD`
+            }
+          >
+            <span className="text-[11px] font-semibold text-slate-500">Prediksi Inflasi YtD</span>
+            <p
+              className={`mt-1 text-xl font-extrabold font-mono tabular-nums ${
+                scopedResult.umum.inflasiYtd === null
+                  ? 'text-slate-400'
+                  : scopedResult.umum.inflasiYtd > 0.0005
+                  ? 'text-rose-700'
+                  : scopedResult.umum.inflasiYtd < -0.0005
+                  ? 'text-emerald-700'
+                  : 'text-slate-900'
+              }`}
+            >
+              {scopedResult.umum.inflasiYtd !== null
+                ? formatSignedPct(scopedResult.umum.inflasiYtd, 3)
+                : '—'}
+            </p>
+            <p className="mt-0.5 text-[11px] font-mono text-slate-500 truncate">
+              {scopedResult.hasYtdBaseline && scopedResult.umum.ihkDesPrev !== null
+                ? `vs Des ${scopedResult.ytdBaselineYear} · IHK ${formatIndex(scopedResult.umum.ihkDesPrev, 2)}`
+                : `Basis Des ${scopedResult.ytdBaselineYear} belum di DB`}
+            </p>
           </div>
 
           <div className="rounded-lg border border-slate-200 bg-white px-4 py-3">
@@ -621,6 +721,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           ]}
         />
 
+        {isProvinsi && isYtdMetric && results['6100'].ytdRegionsReadyCount < 5 && (
+          <div className="px-4 py-2 border-b border-amber-200 bg-amber-50 text-[11px] text-amber-900 flex flex-wrap items-center justify-between gap-2">
+            <span>
+              {results['6100'].ytdRegionsReadyCount === 0
+                ? `Basis data Lembar Kerja Desember ${ytdBaselineYear} belum tersedia di database. Simpan/unggah data Des ${ytdBaselineYear} agar prediksi YtD terhitung otomatis.`
+                : `Prediksi YtD 6100 Kalimantan Barat dihitung dari ${results['6100'].ytdRegionsReadyCount}/5 Kab/Kota yang sudah memiliki data Des ${ytdBaselineYear} di database.`}
+            </span>
+          </div>
+        )}
+
         {/* Table Body */}
         <div className="overflow-auto max-h-[68vh]">
           {isProvinsi ? (
@@ -712,7 +822,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       );
                     })}
                     <td className="py-2 px-2 text-center font-sans font-semibold text-slate-200 whitespace-nowrap">
-                      {umumRow.upCount}↑ · {umumRow.downCount}↓
+                      {isYtdMetric
+                        ? `${umumRow.upCountYtd}↑ · ${umumRow.downCountYtd}↓`
+                        : `${umumRow.upCount}↑ · ${umumRow.downCount}↓`}
                     </td>
                   </tr>
                 )}
@@ -729,56 +841,66 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </td>
                   </tr>
                 ) : (
-                  provinsiRows.map((row) => (
-                    <tr key={row.kode} className="group hover:bg-slate-50 transition-colors">
-                      <td className="sticky left-0 z-10 bg-white group-hover:bg-slate-50 py-2 px-2 font-mono text-[11px] font-medium text-slate-600 border-r border-slate-100 whitespace-nowrap">
-                        {row.kode}
-                      </td>
-                      <td
-                        className="sticky left-[84px] z-10 bg-white group-hover:bg-slate-50 py-2 px-2.5 font-semibold text-slate-900 border-r border-slate-200 truncate max-w-[260px]"
-                        title={row.nama}
-                      >
-                        {row.nama}
-                      </td>
-                      {activeRegionColumns.map((rCode) => {
-                        const val = getNumericVal(row, rCode);
-                        const isKalbar = rCode === '6100';
-                        return (
-                          <td
-                            key={rCode}
-                            className={`py-2 px-2 text-right font-mono tabular-nums border-r border-slate-100 whitespace-nowrap ${cellStyleClass(
-                              val,
-                              isKalbar
-                            )}`}
-                          >
-                            {formatCellDisplay(val)}
-                          </td>
-                        );
-                      })}
-                      <td className="py-2 px-2 text-center font-mono text-[11px] whitespace-nowrap">
-                        {row.upCount === 0 && row.downCount === 0 ? (
-                          <span className="text-slate-400 font-medium">● Stabil</span>
-                        ) : row.upCount > 0 && row.downCount === 0 ? (
-                          <span className="text-rose-700 font-bold">
-                            {row.upCount}/{row.activeRegionCount} ↑
-                          </span>
-                        ) : row.downCount > 0 && row.upCount === 0 ? (
-                          <span className="text-emerald-700 font-bold">
-                            {row.downCount}/{row.activeRegionCount} ↓
-                          </span>
-                        ) : (
-                          <span className="text-amber-700 font-bold">
-                            {row.upCount}↑/{row.downCount}↓
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  ))
+                  provinsiRows.map((row) => {
+                    const rowUp = isYtdMetric ? row.upCountYtd : row.upCount;
+                    const rowDown = isYtdMetric ? row.downCountYtd : row.downCount;
+                    const rowActive = isYtdMetric
+                      ? row.upCountYtd + row.downCountYtd + row.flatCountYtd
+                      : row.activeRegionCount;
+
+                    return (
+                      <tr key={row.kode} className="group hover:bg-slate-50 transition-colors">
+                        <td className="sticky left-0 z-10 bg-white group-hover:bg-slate-50 py-2 px-2 font-mono text-[11px] font-medium text-slate-600 border-r border-slate-100 whitespace-nowrap">
+                          {row.kode}
+                        </td>
+                        <td
+                          className="sticky left-[84px] z-10 bg-white group-hover:bg-slate-50 py-2 px-2.5 font-semibold text-slate-900 border-r border-slate-200 truncate max-w-[260px]"
+                          title={row.nama}
+                        >
+                          {row.nama}
+                        </td>
+                        {activeRegionColumns.map((rCode) => {
+                          const val = getNumericVal(row, rCode);
+                          const isKalbar = rCode === '6100';
+                          return (
+                            <td
+                              key={rCode}
+                              className={`py-2 px-2 text-right font-mono tabular-nums border-r border-slate-100 whitespace-nowrap ${cellStyleClass(
+                                val,
+                                isKalbar
+                              )}`}
+                            >
+                              {formatCellDisplay(val)}
+                            </td>
+                          );
+                        })}
+                        <td className="py-2 px-2 text-center font-mono text-[11px] whitespace-nowrap">
+                          {rowActive === 0 ? (
+                            <span className="text-slate-400 font-medium">—</span>
+                          ) : rowUp === 0 && rowDown === 0 ? (
+                            <span className="text-slate-400 font-medium">● Stabil</span>
+                          ) : rowUp > 0 && rowDown === 0 ? (
+                            <span className="text-rose-700 font-bold">
+                              {rowUp}/{rowActive} ↑
+                            </span>
+                          ) : rowDown > 0 && rowUp === 0 ? (
+                            <span className="text-emerald-700 font-bold">
+                              {rowDown}/{rowActive} ↓
+                            </span>
+                          ) : (
+                            <span className="text-amber-700 font-bold">
+                              {rowUp}↑/{rowDown}↓
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
           ) : (
-            <table className="w-full min-w-[720px] text-left border-collapse text-[11px]">
+            <table className="w-full min-w-[880px] text-left border-collapse text-[11px]">
               <thead className="sticky top-0 z-20">
                 <tr className="bg-slate-900 text-white text-[11px] font-bold">
                   <th
@@ -804,7 +926,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     className="py-2 px-2 text-right border-r border-slate-700 cursor-pointer hover:bg-slate-800 select-none whitespace-nowrap"
                   >
                     <div className="flex items-center justify-end gap-1">
-                      <span>Andil (%)</span>
+                      <span>Andil MtM</span>
                       {renderSortIcon(kabSort.isSorted('ANDIL'), kabSort.sortDir, true)}
                     </div>
                   </th>
@@ -824,6 +946,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <div className="flex items-center justify-end gap-1">
                       <span>Inflasi MtM</span>
                       {renderSortIcon(kabSort.isSorted('INFLASI'), kabSort.sortDir, true)}
+                    </div>
+                  </th>
+                  <th
+                    onClick={() => kabSort.toggleSort('ANDIL_YTD')}
+                    title={`Prediksi Andil YtD terhadap Des ${scopedResult.ytdBaselineYear}`}
+                    className="py-2 px-2 text-right border-r border-slate-700 cursor-pointer hover:bg-slate-800 select-none whitespace-nowrap"
+                  >
+                    <div className="flex items-center justify-end gap-1">
+                      <span>Andil YtD</span>
+                      {renderSortIcon(kabSort.isSorted('ANDIL_YTD'), kabSort.sortDir, true)}
+                    </div>
+                  </th>
+                  <th
+                    onClick={() => kabSort.toggleSort('INFLASI_YTD')}
+                    title={`Prediksi Inflasi YtD terhadap Des ${scopedResult.ytdBaselineYear}`}
+                    className="py-2 px-2 text-right border-r border-slate-700 cursor-pointer hover:bg-slate-800 select-none whitespace-nowrap"
+                  >
+                    <div className="flex items-center justify-end gap-1">
+                      <span>Inflasi YtD</span>
+                      {renderSortIcon(kabSort.isSorted('INFLASI_YTD'), kabSort.sortDir, true)}
                     </div>
                   </th>
                   <th
@@ -871,6 +1013,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <td className="py-2 px-2 text-right tabular-nums border-r border-slate-700 font-bold">
                     {formatSignedPct(scopedResult.umum.inflasi, 3)}
                   </td>
+                  <td className="py-2 px-2 text-right tabular-nums border-r border-slate-700 font-bold">
+                    {scopedResult.umum.andilYtd !== null
+                      ? formatNumber(scopedResult.umum.andilYtd, 4)
+                      : '—'}
+                  </td>
+                  <td className="py-2 px-2 text-right tabular-nums border-r border-slate-700 font-bold">
+                    {scopedResult.umum.inflasiYtd !== null
+                      ? formatSignedPct(scopedResult.umum.inflasiYtd, 3)
+                      : '—'}
+                  </td>
                   <td className="py-2 px-2 text-right tabular-nums border-r border-slate-700">
                     {formatNumber(scopedResult.umum.rhCurrent, 3)}
                   </td>
@@ -890,7 +1042,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <tbody className="divide-y divide-slate-100">
                 {kabKotaRows.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-10 text-center text-slate-500 font-medium">
+                    <td colSpan={10} className="py-10 text-center text-slate-500 font-medium">
                       Tidak ada baris yang sesuai dengan filter saat ini.
                     </td>
                   </tr>
@@ -940,6 +1092,36 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         }`}
                       >
                         {formatSignedPct(row.inflasi, 3)}
+                      </td>
+                      <td
+                        className={`py-2 px-2 text-right font-mono tabular-nums border-r border-slate-100 font-semibold ${
+                          row.andilYtd === null
+                            ? 'text-slate-400'
+                            : row.andilYtd > 0.00005
+                            ? 'text-rose-700'
+                            : row.andilYtd < -0.00005
+                            ? 'text-emerald-700'
+                            : 'text-slate-400'
+                        }`}
+                      >
+                        {row.andilYtd === null
+                          ? '—'
+                          : Math.abs(row.andilYtd) < 0.00005
+                          ? '0'
+                          : formatNumber(row.andilYtd, 4)}
+                      </td>
+                      <td
+                        className={`py-2 px-2 text-right font-mono tabular-nums border-r border-slate-100 font-semibold ${
+                          row.inflasiYtd === null
+                            ? 'text-slate-400'
+                            : row.inflasiYtd > 0.0005
+                            ? 'text-rose-700'
+                            : row.inflasiYtd < -0.0005
+                            ? 'text-emerald-700'
+                            : 'text-slate-500'
+                        }`}
+                      >
+                        {row.inflasiYtd === null ? '—' : formatSignedPct(row.inflasiYtd, 3)}
                       </td>
                       <td className="py-2 px-2 text-right font-mono tabular-nums border-r border-slate-100 text-slate-800">
                         {formatNumber(row.rhCurrent, 3)}

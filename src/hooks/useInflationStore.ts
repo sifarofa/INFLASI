@@ -192,6 +192,13 @@ export function useInflationStore() {
   const [currentPeriodHasSupabaseData, setCurrentPeriodHasSupabaseData] = useState<boolean | null>(
     null
   );
+  const [desPrevNkState, setDesPrevNkState] = useState<{
+    year: number;
+    byRegion: Partial<Record<KabKotaCode, Record<string, number>>>;
+  }>(() => ({
+    year: initialLoadRef.current!.state.period.year - 1,
+    byRegion: {},
+  }));
   const lastFetchedPeriodRef = useRef<string | null>(null);
 
   // Hydrate respondent datasets from IndexedDB (migrating any legacy localStorage copy)
@@ -273,8 +280,21 @@ export function useInflationStore() {
     setSupabaseError(null);
 
     try {
-      const [lkResult, logsResult, respResult, localArchiveList, periodsResult, respPeriodsResult] = await Promise.all([
+      const [
+        lkResult,
+        desPrevLkResult,
+        logsResult,
+        respResult,
+        localArchiveList,
+        periodsResult,
+        respPeriodsResult,
+      ] = await Promise.all([
         fetchPeriodLKFromSupabase(targetPeriod),
+        fetchPeriodLKFromSupabase({ year: targetPeriod.year - 1, month: 12 }).catch(() => ({
+          byRegion: {} as Partial<Record<KabKotaCode, Record<string, CommodityInputRow>>>,
+          totalRows: 0,
+          extraNames: {},
+        })),
         fetchUploadLogsFromSupabase(targetPeriod).catch(() => null),
         fetchRespondentDatasetsFromSupabase(
           targetPeriod,
@@ -289,6 +309,23 @@ export function useInflationStore() {
         fetchAvailablePeriodsFromSupabase().catch(() => [] as PeriodSelection[]),
         fetchAvailableRespondentPeriodsFromSupabase().catch(() => [] as PeriodSelection[]),
       ]);
+
+      const nextDesMap: Partial<Record<KabKotaCode, Record<string, number>>> = {};
+      for (const code of KAB_KOTA_CODES) {
+        const rows = desPrevLkResult.byRegion[code];
+        if (!rows) continue;
+        const regMap: Record<string, number> = {};
+        for (const [kode, item] of Object.entries(rows)) {
+          const nkDes = item.nkPrev * (item.rhCurrent / 100);
+          if (Number.isFinite(nkDes) && nkDes > 0) {
+            regMap[kode] = nkDes;
+          }
+        }
+        if (Object.keys(regMap).length > 0) {
+          nextDesMap[code] = regMap;
+        }
+      }
+      setDesPrevNkState({ year: targetPeriod.year - 1, byRegion: nextDesMap });
 
       setAvailablePeriods(periodsResult);
       if (respPeriodsResult.length > 0) {
@@ -490,6 +527,11 @@ export function useInflationStore() {
     void refreshFromSupabase(state.period, isPeriodSwitch);
   }, [state.period.year, state.period.month, refreshFromSupabase]);
 
+  const activeDesPrevByRegion = useMemo(
+    () => (desPrevNkState.year === state.period.year - 1 ? desPrevNkState.byRegion : {}),
+    [desPrevNkState, state.period.year]
+  );
+
   const computed: {
     allNodes: HierarchyNodeMeta[];
     results: Record<RegionCode, RegionLKResult>;
@@ -499,9 +541,10 @@ export function useInflationStore() {
       calculateAllRegions(
         state.period,
         state.kabKotaInputs,
-        state.customHierarchyNodes
+        state.customHierarchyNodes,
+        activeDesPrevByRegion
       ),
-    [state.period, state.kabKotaInputs, state.customHierarchyNodes]
+    [state.period, state.kabKotaInputs, state.customHierarchyNodes, activeDesPrevByRegion]
   );
 
   const setPeriod = useCallback((period: PeriodSelection) => {
