@@ -327,8 +327,17 @@ export const LembarKerjaView: React.FC<LembarKerjaViewProps> = ({
           className="rounded-lg border border-slate-200 bg-white px-3.5 py-2.5"
           title={
             lk.hasYtdBaseline
-              ? `Dihitung otomatis dari data NK Desember ${lk.ytdBaselineYear} di Supabase`
-              : `Data Lembar Kerja Desember ${lk.ytdBaselineYear} belum tersimpan di Supabase`
+              ? `Dihitung otomatis dari basis ${
+                  lk.ytdBaselineSource === 'BRS'
+                    ? 'Final BRS & Paparan'
+                    : lk.ytdBaselineSource === 'MIXED'
+                    ? 'Final BRS & LK'
+                    : 'Lembar Kerja'
+                } Desember ${lk.ytdBaselineYear}`
+              : Math.abs(lk.umum.ihkCurrent - 100) < 0.005 &&
+                Math.abs(lk.umum.inflasi) < 0.0005
+              ? 'Data bulan berjalan belum tersedia di Lembar Kerja (masih kerangka NK0)'
+              : `Data Final BRS / LK Desember ${lk.ytdBaselineYear} belum tersedia di database`
           }
         >
           <span className="text-[11px] font-semibold text-slate-500">
@@ -349,9 +358,20 @@ export const LembarKerjaView: React.FC<LembarKerjaViewProps> = ({
           </p>
           <p className="text-[10.5px] font-mono text-slate-500 truncate">
             {lk.hasYtdBaseline
-              ? activeRegion === '6100'
-                ? `vs Des ${lk.ytdBaselineYear} · ${lk.ytdRegionsReadyCount}/5 Kab/Kota`
-                : `vs Des ${lk.ytdBaselineYear} (auto DB)`
+              ? (() => {
+                  const srcTag =
+                    lk.ytdBaselineSource === 'BRS'
+                      ? 'Final BRS'
+                      : lk.ytdBaselineSource === 'MIXED'
+                      ? 'BRS+LK'
+                      : 'LK';
+                  return activeRegion === '6100'
+                    ? `vs ${srcTag} Des '${String(lk.ytdBaselineYear).slice(-2)} · ${lk.ytdRegionsReadyCount}/5 Kab/Kota`
+                    : `vs ${srcTag} Des ${lk.ytdBaselineYear}`;
+                })()
+              : Math.abs(lk.umum.ihkCurrent - 100) < 0.005 &&
+                Math.abs(lk.umum.inflasi) < 0.0005
+              ? 'Data periode aktif belum diisi'
               : `Basis Des ${lk.ytdBaselineYear} belum di DB`}
           </p>
         </div>

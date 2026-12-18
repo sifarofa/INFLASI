@@ -1,4 +1,6 @@
 import { supabase } from '../lib/supabase';
+import { KAB_KOTA_CODES } from '../data/regions';
+import type { KabKotaCode } from '../types/inflasi';
 import type {
   RilisDatabaseState,
   RilisInflasiRecord,
@@ -14,6 +16,22 @@ const SUPABASE_CHUNK_CHARS = 300_000;
 const RILIS_META_PREFIX = 'RILIS_DB_META|';
 const RILIS_CHUNK_PREFIX = 'RILIS_DB_CHUNK|';
 const RILIS_CLEAR_PREFIX = 'RILIS_DB_CLEAR|';
+
+export const RILIS_DB_UPDATED_EVENT = 'kalbar:rilis-db-updated';
+
+let rilisDbMemoryCache: RilisDatabaseState | null | undefined = undefined;
+let rilisDbInflight: Promise<RilisDatabaseState | null> | null = null;
+
+function notifyRilisDbUpdated(nextCache?: RilisDatabaseState | null) {
+  if (nextCache !== undefined) {
+    rilisDbMemoryCache = nextCache;
+  } else {
+    rilisDbMemoryCache = undefined;
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(RILIS_DB_UPDATED_EVENT));
+  }
+}
 
 export function createEmptyRilisDatabaseState(): RilisDatabaseState {
   return {
@@ -46,7 +64,15 @@ function openDatabase(): Promise<IDBDatabase | null> {
   });
 }
 
-export async function saveRilisDatabaseToIndexedDB(state: RilisDatabaseState): Promise<void> {
+export async function saveRilisDatabaseToIndexedDB(
+  state: RilisDatabaseState,
+  silent = false
+): Promise<void> {
+  if (!silent) {
+    notifyRilisDbUpdated(state);
+  } else {
+    rilisDbMemoryCache = state;
+  }
   const db = await openDatabase();
   if (!db) return;
   return new Promise((resolve) => {
@@ -102,6 +128,7 @@ export async function loadRilisDatabaseFromIndexedDB(): Promise<RilisDatabaseSta
 }
 
 export async function clearRilisDatabaseInIndexedDB(): Promise<void> {
+  notifyRilisDbUpdated(null);
   const db = await openDatabase();
   if (!db) return;
   return new Promise((resolve) => {
@@ -374,6 +401,7 @@ export async function saveRilisDatabaseToSupabase(
     // Ignore if RLS restricts DELETE
   }
 
+  notifyRilisDbUpdated(state);
   return { totalChunks: chunks.length, rowCount: state.records.length };
 }
 
@@ -489,4 +517,103 @@ export async function clearRilisDatabaseInSupabase(): Promise<void> {
   if (error) {
     throw new Error(error.message || 'Gagal menghapus snapshot Rilis & Paparan di Supabase.');
   }
+  notifyRilisDbUpdated(null);
+}
+
+function normalizeKodeKomoditas7(raw: string): string {
+  const s = String(raw ?? '').trim().replace(/\.0+$/, '');
+  if (/^\d+$/.test(s) && (s.length === 6 || s.length === 7)) {
+    return s.padStart(7, '0');
+  }
+  return s;
+}
+
+export async function loadLatestRilisDatabaseForBaseline(
+  forceRefresh = false
+): Promise<RilisDatabaseState | null> {
+  if (!forceRefresh && rilisDbMemoryCache !== undefined) {
+    return rilisDbMemoryCache;
+  }
+  if (!forceRefresh && rilisDbInflight) {
+    return rilisDbInflight;
+  }
+
+  rilisDbInflight = (async () => {
+    const local = await loadRilisDatabaseFromIndexedDB().catch(() => null);
+    let chosen: RilisDatabaseState | null = local;
+
+    if (supabase) {
+      try {
+        const remote = await fetchRilisDatabaseFromSupabase();
+        if (remote.status === 'CLEARED') {
+          chosen = null;
+        } else if (remote.status === 'FOUND') {
+          const localTime = local?.updatedAt ? Date.parse(local.updatedAt) : 0;
+          const remoteTime = remote.state.updatedAt
+            ? Date.parse(remote.state.updatedAt)
+            : Date.parse(remote.syncedAt);
+          if (!local || local.records.length === 0 || remoteTime >= localTime) {
+            chosen = remote.state;
+            // Cache locally in background without firing update event loop
+            void saveRilisDatabaseToIndexedDB(remote.state, true);
+          }
+        }
+      } catch {
+        // Fallback to local IndexedDB copy if offline
+      }
+    }
+
+    rilisDbMemoryCache = chosen;
+    return chosen;
+  })();
+
+  try {
+    return await rilisDbInflight;
+  } finally {
+    rilisDbInflight = null;
+  }
+}
+
+export interface ExtractedRilisDesBaseline {
+  nkByRegion: Partial<Record<KabKotaCode, Record<string, number>>>;
+  ihkByRegion: Partial<Record<KabKotaCode, Record<string, number>>>;
+  totalMatchedRecords: number;
+}
+
+export function extractDesPrevBaselineFromRilis(
+  state: RilisDatabaseState | null,
+  baselineYear: number
+): ExtractedRilisDesBaseline {
+  const nkByRegion: Partial<Record<KabKotaCode, Record<string, number>>> = {};
+  const ihkByRegion: Partial<Record<KabKotaCode, Record<string, number>>> = {};
+  let totalMatchedRecords = 0;
+
+  if (!state || !Array.isArray(state.records) || state.records.length === 0) {
+    return { nkByRegion, ihkByRegion, totalMatchedRecords };
+  }
+
+  const kabSet = new Set<string>(KAB_KOTA_CODES);
+
+  for (const r of state.records) {
+    if (r.tahun !== baselineYear || r.bulan !== 12 || r.flag !== 3) continue;
+    const regionCode = String(r.kodeKota ?? '').trim();
+    if (!kabSet.has(regionCode)) continue;
+    const kCode = regionCode as KabKotaCode;
+
+    const kode = normalizeKodeKomoditas7(r.kodeKomoditas || r.rawKodeKomoditas);
+    if (!kode) continue;
+
+    if (r.nk !== null && r.nk !== undefined && Number.isFinite(r.nk) && r.nk > 0) {
+      if (!nkByRegion[kCode]) nkByRegion[kCode] = {};
+      nkByRegion[kCode]![kode] = r.nk;
+      totalMatchedRecords++;
+    }
+
+    if (Number.isFinite(r.ihk) && r.ihk > 0) {
+      if (!ihkByRegion[kCode]) ihkByRegion[kCode] = {};
+      ihkByRegion[kCode]![kode] = r.ihk;
+    }
+  }
+
+  return { nkByRegion, ihkByRegion, totalMatchedRecords };
 }

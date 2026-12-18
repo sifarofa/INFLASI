@@ -424,13 +424,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                 <div
                   className="mt-1 flex items-center justify-between gap-1 text-[10.5px] font-mono tabular-nums"
-                  title={
-                    res.umum.inflasiYtd === null
-                      ? `Data Lembar Kerja Desember ${res.ytdBaselineYear} belum tersimpan di database`
-                      : isProv
-                      ? `Prediksi Inflasi YtD vs Des ${res.ytdBaselineYear} (${res.ytdRegionsReadyCount}/5 Kab/Kota tersedia)`
-                      : `Prediksi Inflasi YtD terhadap Des ${res.ytdBaselineYear}`
-                  }
+                  title={(() => {
+                    if (res.umum.inflasiYtd === null) {
+                      const isEmptyMonth =
+                        Math.abs(res.umum.ihkCurrent - 100) < 0.005 &&
+                        Math.abs(res.umum.inflasi) < 0.0005;
+                      return isEmptyMonth
+                        ? 'Data periode berjalan belum diunggah di Lembar Kerja (masih kerangka NK0/IHK 100)'
+                        : `Basis Final BRS / LK Des ${res.ytdBaselineYear} belum tersedia di database`;
+                    }
+                    const srcLabel =
+                      res.ytdBaselineSource === 'BRS'
+                        ? 'Final BRS'
+                        : res.ytdBaselineSource === 'MIXED'
+                        ? 'Final BRS + LK'
+                        : 'LK';
+                    return isProv
+                      ? `Prediksi Inflasi YtD vs ${srcLabel} Des ${res.ytdBaselineYear} (${res.ytdRegionsReadyCount}/5 Kab/Kota)`
+                      : `Prediksi Inflasi YtD terhadap ${srcLabel} Des ${res.ytdBaselineYear}`;
+                  })()}
                 >
                   <span className={isProv ? 'text-slate-400' : 'text-slate-500'}>
                     YtD &apos;{String(res.ytdBaselineYear).slice(-2)}
@@ -490,8 +502,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             className="rounded-lg border border-slate-200 bg-white px-4 py-3"
             title={
               scopedResult.hasYtdBaseline
-                ? `Dihitung otomatis dari NK Des ${scopedResult.ytdBaselineYear} di database`
-                : `Simpan/unggah LK Des ${scopedResult.ytdBaselineYear} di Kelola Data untuk mengaktifkan prediksi YtD`
+                ? `Dihitung otomatis dari basis ${
+                    scopedResult.ytdBaselineSource === 'BRS'
+                      ? 'Final BRS'
+                      : scopedResult.ytdBaselineSource === 'MIXED'
+                      ? 'Final BRS & LK'
+                      : 'LK'
+                  } Des ${scopedResult.ytdBaselineYear}`
+                : Math.abs(scopedResult.umum.ihkCurrent - 100) < 0.005 &&
+                  Math.abs(scopedResult.umum.inflasi) < 0.0005
+                ? 'Data bulan berjalan belum tersedia di Lembar Kerja'
+                : `Unggah Final BRS Des ${scopedResult.ytdBaselineYear} (menu Rilis & Paparan) atau LK Des ${scopedResult.ytdBaselineYear} untuk mengaktifkan prediksi YtD`
             }
           >
             <span className="text-[11px] font-semibold text-slate-500">Prediksi Inflasi YtD</span>
@@ -512,8 +533,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </p>
             <p className="mt-0.5 text-[11px] font-mono text-slate-500 truncate">
               {scopedResult.hasYtdBaseline && scopedResult.umum.ihkDesPrev !== null
-                ? `vs Des ${scopedResult.ytdBaselineYear} · IHK ${formatIndex(scopedResult.umum.ihkDesPrev, 2)}`
-                : `Basis Des ${scopedResult.ytdBaselineYear} belum di DB`}
+                ? `vs ${
+                    scopedResult.ytdBaselineSource === 'BRS' ? 'BRS' : 'Des'
+                  } '${String(scopedResult.ytdBaselineYear).slice(-2)} · IHK ${formatIndex(
+                    scopedResult.umum.ihkDesPrev,
+                    2
+                  )}`
+                : Math.abs(scopedResult.umum.ihkCurrent - 100) < 0.005 &&
+                  Math.abs(scopedResult.umum.inflasi) < 0.0005
+                ? 'Data periode aktif belum diisi'
+                : `Basis Des ${scopedResult.ytdBaselineYear} belum ada`}
             </p>
           </div>
 
@@ -725,8 +754,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="px-4 py-2 border-b border-amber-200 bg-amber-50 text-[11px] text-amber-900 flex flex-wrap items-center justify-between gap-2">
             <span>
               {results['6100'].ytdRegionsReadyCount === 0
-                ? `Basis data Lembar Kerja Desember ${ytdBaselineYear} belum tersedia di database. Simpan/unggah data Des ${ytdBaselineYear} agar prediksi YtD terhitung otomatis.`
-                : `Prediksi YtD 6100 Kalimantan Barat dihitung dari ${results['6100'].ytdRegionsReadyCount}/5 Kab/Kota yang sudah memiliki data Des ${ytdBaselineYear} di database.`}
+                ? Math.abs(results['6100'].umum.ihkCurrent - 100) < 0.005 &&
+                  Math.abs(results['6100'].umum.inflasi) < 0.0005
+                  ? `Data Lembar Kerja periode ${formatPeriodLabel(period)} belum tersedia di database, sehingga prediksi YtD belum dapat dihitung.`
+                  : `Basis Final BRS / LK Desember ${ytdBaselineYear} belum tersedia di database. Unggah di menu Rilis & Paparan agar prediksi YtD terhitung otomatis.`
+                : `Prediksi YtD 6100 Kalimantan Barat dihitung dari ${results['6100'].ytdRegionsReadyCount}/5 Kab/Kota yang memiliki data bulan berjalan & basis Des ${ytdBaselineYear}.`}
             </span>
           </div>
         )}

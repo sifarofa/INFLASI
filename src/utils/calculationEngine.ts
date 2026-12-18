@@ -8,6 +8,7 @@ import type {
   RegionLKResult,
   TabelJejerCell,
   TabelJejerRow,
+  YtdBaselineSource,
 } from '../types/inflasi';
 import { HIERARCHY_NODES } from '../data/masterHierarchy';
 import { EXTRA_KALBAR_NODES, getRegionInfo, KAB_KOTA_CODES } from '../data/regions';
@@ -39,6 +40,24 @@ export interface YtdCalculationContext {
   nkCurrForYtdMap: Record<string, number>;
   nk0ForYtdMap?: Record<string, number>;
   ytdRegionsReadyCount: number;
+  ytdBaselineSource?: YtdBaselineSource;
+}
+
+export function isUninitializedRegionSkeleton(
+  inputs: Record<string, CommodityInputRow>
+): boolean {
+  const rows = Object.values(inputs);
+  if (rows.length === 0) return true;
+  for (const item of rows) {
+    if (item.nk0 <= 0) continue;
+    const nkPrevDiff = Math.abs(item.nkPrev - item.nk0);
+    const nkTol = Math.max(0.01, item.nk0 * 1e-6);
+    const rhDiff = Math.abs(item.rhCurrent - 100);
+    if (nkPrevDiff > nkTol || rhDiff > 1e-6) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function buildLKFromCommodityTotals(
@@ -276,6 +295,8 @@ export function buildLKFromCommodityTotals(
     hasYtdBaseline: hasYtdBaseline && totalNkDesPrev > 0,
     ytdBaselineYear: period.year - 1,
     ytdRegionsReadyCount: ytdContext?.ytdRegionsReadyCount ?? 0,
+    ytdBaselineSource:
+      hasYtdBaseline && totalNkDesPrev > 0 ? ytdContext?.ytdBaselineSource ?? 'LK' : 'NONE',
   };
 }
 
@@ -284,12 +305,14 @@ export function calculateRegionLK(
   period: PeriodSelection,
   inputs: Record<string, CommodityInputRow>,
   allNodes: HierarchyNodeMeta[],
-  desPrevNkMap?: Record<string, number>
+  desPrevNkMap?: Record<string, number>,
+  ytdBaselineSource: YtdBaselineSource = 'LK'
 ): RegionLKResult {
   const commodityValues: Record<string, { nk0: number; nkPrev: number; nkCurrent: number }> = {};
   const activeCodes = new Set<string>();
   const nkDesPrevMap: Record<string, number> = {};
   const nkCurrForYtdMap: Record<string, number> = {};
+  const isSkeleton = isUninitializedRegionSkeleton(inputs);
   let hasDesData = false;
 
   for (const node of allNodes) {
@@ -304,11 +327,13 @@ export function calculateRegionLK(
       nkCurrent: nkCurr,
     };
 
-    const desVal = desPrevNkMap?.[node.kode];
-    if (desVal !== undefined && Number.isFinite(desVal) && desVal > 0) {
-      hasDesData = true;
-      nkDesPrevMap[node.kode] = desVal;
-      nkCurrForYtdMap[node.kode] = nkCurr;
+    if (!isSkeleton) {
+      const desVal = desPrevNkMap?.[node.kode];
+      if (desVal !== undefined && Number.isFinite(desVal) && desVal > 0) {
+        hasDesData = true;
+        nkDesPrevMap[node.kode] = desVal;
+        nkCurrForYtdMap[node.kode] = nkCurr;
+      }
     }
   }
 
@@ -323,6 +348,7 @@ export function calculateRegionLK(
           nkDesPrevMap,
           nkCurrForYtdMap,
           ytdRegionsReadyCount: 1,
+          ytdBaselineSource,
         }
       : undefined
   );
@@ -332,17 +358,32 @@ export function calculateProvince6100(
   period: PeriodSelection,
   kabKotaInputs: Record<KabKotaCode, Record<string, CommodityInputRow>>,
   allNodes: HierarchyNodeMeta[],
-  desPrevNkByRegion: Partial<Record<KabKotaCode, Record<string, number>>> = {}
+  desPrevNkByRegion: Partial<Record<KabKotaCode, Record<string, number>>> = {},
+  ytdBaselineSourceByRegion: Partial<Record<KabKotaCode, YtdBaselineSource>> = {}
 ): RegionLKResult {
   const aggregatedCommodities: Record<string, { nk0: number; nkPrev: number; nkCurrent: number }> =
     {};
   const unionCodes = new Set<string>();
 
   const readyYtdRegions = KAB_KOTA_CODES.filter((code) => {
+    const regInputs = kabKotaInputs[code] ?? {};
+    if (isUninitializedRegionSkeleton(regInputs)) return false;
     const m = desPrevNkByRegion[code];
     return Boolean(m && Object.keys(m).length > 0);
   });
   const readyYtdSet = new Set<KabKotaCode>(readyYtdRegions);
+
+  const readySourceSet = new Set<YtdBaselineSource>();
+  for (const code of readyYtdRegions) {
+    const src = ytdBaselineSourceByRegion[code] ?? 'LK';
+    if (src !== 'NONE') readySourceSet.add(src);
+  }
+  const provinceBaselineSource: YtdBaselineSource =
+    readyYtdRegions.length === 0
+      ? 'NONE'
+      : readySourceSet.size === 1
+      ? Array.from(readySourceSet)[0]
+      : 'MIXED';
 
   const nkDesPrevMap: Record<string, number> = {};
   const nkCurrForYtdMap: Record<string, number> = {};
@@ -406,6 +447,7 @@ export function calculateProvince6100(
           nkCurrForYtdMap,
           nk0ForYtdMap,
           ytdRegionsReadyCount: readyYtdRegions.length,
+          ytdBaselineSource: provinceBaselineSource,
         }
       : undefined
   );
@@ -415,7 +457,8 @@ export function calculateAllRegions(
   period: PeriodSelection,
   kabKotaInputs: Record<KabKotaCode, Record<string, CommodityInputRow>>,
   customHierarchyNodes: Record<string, HierarchyNodeMeta> = {},
-  desPrevNkByRegion: Partial<Record<KabKotaCode, Record<string, number>>> = {}
+  desPrevNkByRegion: Partial<Record<KabKotaCode, Record<string, number>>> = {},
+  ytdBaselineSourceByRegion: Partial<Record<KabKotaCode, YtdBaselineSource>> = {}
 ): {
   allNodes: HierarchyNodeMeta[];
   results: Record<RegionCode, RegionLKResult>;
@@ -430,10 +473,17 @@ export function calculateAllRegions(
       period,
       kabKotaInputs[code] ?? {},
       allNodes,
-      desPrevNkByRegion[code]
+      desPrevNkByRegion[code],
+      ytdBaselineSourceByRegion[code] ?? 'LK'
     );
   }
-  results['6100'] = calculateProvince6100(period, kabKotaInputs, allNodes, desPrevNkByRegion);
+  results['6100'] = calculateProvince6100(
+    period,
+    kabKotaInputs,
+    allNodes,
+    desPrevNkByRegion,
+    ytdBaselineSourceByRegion
+  );
 
   // Build lookup maps per region for Tabel Jejer
   const rowMaps: Record<RegionCode, Map<string, LKCalculatedRow>> = {

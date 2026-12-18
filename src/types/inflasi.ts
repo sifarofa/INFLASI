@@ -62,6 +62,8 @@ export interface LKCalculatedRow {
   inflasiYtd: number | null;
 }
 
+export type YtdBaselineSource = 'BRS' | 'LK' | 'MIXED' | 'NONE';
+
 export interface RegionLKResult {
   regionCode: RegionCode;
   regionName: string;
@@ -77,6 +79,7 @@ export interface RegionLKResult {
   hasYtdBaseline: boolean;
   ytdBaselineYear: number;
   ytdRegionsReadyCount: number;
+  ytdBaselineSource?: YtdBaselineSource;
 }
 
 export interface TabelJejerCell {

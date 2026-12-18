@@ -13,6 +13,7 @@ import type {
   TabelJejerRow,
   UpdateHistoryEntry,
   UploadFileKind,
+  YtdBaselineSource,
 } from '../types/inflasi';
 import { buildInitialKabKotaInputs, DEFAULT_PERIOD, KAB_KOTA_CODES } from '../data/regions';
 import { calculateAllRegions } from '../utils/calculationEngine';
@@ -49,6 +50,11 @@ import {
   saveRespondentSnapshotToSupabase,
   upsertLKRowsBatchToSupabase,
 } from '../utils/supabaseSync';
+import {
+  extractDesPrevBaselineFromRilis,
+  loadLatestRilisDatabaseForBaseline,
+  RILIS_DB_UPDATED_EVENT,
+} from '../utils/rilisInflasiStorage';
 
 const STORAGE_KEY = 'kalbar_ihk_monitoring_v2';
 
@@ -195,11 +201,14 @@ export function useInflationStore() {
   const [desPrevNkState, setDesPrevNkState] = useState<{
     year: number;
     byRegion: Partial<Record<KabKotaCode, Record<string, number>>>;
+    sourceByRegion: Partial<Record<KabKotaCode, YtdBaselineSource>>;
   }>(() => ({
     year: initialLoadRef.current!.state.period.year - 1,
     byRegion: {},
+    sourceByRegion: {},
   }));
   const lastFetchedPeriodRef = useRef<string | null>(null);
+  const refreshSeqRef = useRef(0);
 
   // Hydrate respondent datasets from IndexedDB (migrating any legacy localStorage copy)
   useEffect(() => {
@@ -258,21 +267,62 @@ export function useInflationStore() {
 
   // Load data from Supabase when mounted or when active period (tahun/bulan) changes
   const refreshFromSupabase = useCallback(async (targetPeriod: PeriodSelection, isPeriodSwitch: boolean) => {
+    const seq = ++refreshSeqRef.current;
+    const baselineYear = targetPeriod.year - 1;
+
     if (!isSupabaseConfigured) {
       setConnectionStatus('local');
-      if (isPeriodSwitch) {
-        const localPeriodEntries = await loadRespondentArchiveEntriesForRange({
-          regionCodes: KAB_KOTA_CODES,
-          startPeriod: targetPeriod,
-          endPeriod: targetPeriod,
-          frequencies: ['MINGGUAN', 'DWIMINGGUAN', 'BULANAN'],
-        });
+      const [localPeriodEntries, rilisDbState] = await Promise.all([
+        isPeriodSwitch
+          ? loadRespondentArchiveEntriesForRange({
+              regionCodes: KAB_KOTA_CODES,
+              startPeriod: targetPeriod,
+              endPeriod: targetPeriod,
+              frequencies: ['MINGGUAN', 'DWIMINGGUAN', 'BULANAN'],
+            })
+          : Promise.resolve(null),
+        loadLatestRilisDatabaseForBaseline().catch(() => null),
+      ]);
+      if (refreshSeqRef.current !== seq) return;
+
+      if (localPeriodEntries) {
         const nextMap: Record<string, RespondentRHDataset> = {};
         for (const ds of localPeriodEntries) {
           nextMap[`${ds.regionCode}_${ds.frequency}`] = ds;
         }
         setRespondentDatasetsState(nextMap);
       }
+
+      const rilisDes = extractDesPrevBaselineFromRilis(rilisDbState, baselineYear);
+      const nextDesMap: Partial<Record<KabKotaCode, Record<string, number>>> = {};
+      const nextSourceMap: Partial<Record<KabKotaCode, YtdBaselineSource>> = {};
+      for (const code of KAB_KOTA_CODES) {
+        const brsNk = rilisDes.nkByRegion[code];
+        const brsIhk = rilisDes.ihkByRegion[code];
+        const currRegionInputs = stateRef.current.kabKotaInputs[code] ?? {};
+        const regMap: Record<string, number> = {};
+        const allKeys = new Set<string>([
+          ...Object.keys(brsNk ?? {}),
+          ...Object.keys(brsIhk ?? {}),
+        ]);
+        for (const kode of allKeys) {
+          const nkVal = brsNk?.[kode];
+          if (nkVal !== undefined && Number.isFinite(nkVal) && nkVal > 0) {
+            regMap[kode] = nkVal;
+          } else {
+            const ihkVal = brsIhk?.[kode];
+            const nk0 = currRegionInputs[kode]?.nk0 ?? 0;
+            if (ihkVal !== undefined && Number.isFinite(ihkVal) && ihkVal > 0 && nk0 > 0) {
+              regMap[kode] = nk0 * (ihkVal / 100);
+            }
+          }
+        }
+        if (Object.keys(regMap).length > 0) {
+          nextDesMap[code] = regMap;
+          nextSourceMap[code] = 'BRS';
+        }
+      }
+      setDesPrevNkState({ year: baselineYear, byRegion: nextDesMap, sourceByRegion: nextSourceMap });
       return;
     }
 
@@ -282,6 +332,7 @@ export function useInflationStore() {
     try {
       const [
         lkResult,
+        rilisDbState,
         desPrevLkResult,
         logsResult,
         respResult,
@@ -290,7 +341,8 @@ export function useInflationStore() {
         respPeriodsResult,
       ] = await Promise.all([
         fetchPeriodLKFromSupabase(targetPeriod),
-        fetchPeriodLKFromSupabase({ year: targetPeriod.year - 1, month: 12 }).catch(() => ({
+        loadLatestRilisDatabaseForBaseline().catch(() => null),
+        fetchPeriodLKFromSupabase({ year: baselineYear, month: 12 }).catch(() => ({
           byRegion: {} as Partial<Record<KabKotaCode, Record<string, CommodityInputRow>>>,
           totalRows: 0,
           extraNames: {},
@@ -310,22 +362,7 @@ export function useInflationStore() {
         fetchAvailableRespondentPeriodsFromSupabase().catch(() => [] as PeriodSelection[]),
       ]);
 
-      const nextDesMap: Partial<Record<KabKotaCode, Record<string, number>>> = {};
-      for (const code of KAB_KOTA_CODES) {
-        const rows = desPrevLkResult.byRegion[code];
-        if (!rows) continue;
-        const regMap: Record<string, number> = {};
-        for (const [kode, item] of Object.entries(rows)) {
-          const nkDes = item.nkPrev * (item.rhCurrent / 100);
-          if (Number.isFinite(nkDes) && nkDes > 0) {
-            regMap[kode] = nkDes;
-          }
-        }
-        if (Object.keys(regMap).length > 0) {
-          nextDesMap[code] = regMap;
-        }
-      }
-      setDesPrevNkState({ year: targetPeriod.year - 1, byRegion: nextDesMap });
+      if (refreshSeqRef.current !== seq) return;
 
       setAvailablePeriods(periodsResult);
       if (respPeriodsResult.length > 0) {
@@ -369,6 +406,68 @@ export function useInflationStore() {
         missingRegions.length > 0
           ? await fetchLatestNk0BaselineForRegions(missingRegions).catch(() => ({} as Partial<Record<KabKotaCode, Record<string, CommodityInputRow>>>))
           : ({} as Partial<Record<KabKotaCode, Record<string, CommodityInputRow>>>);
+
+      if (refreshSeqRef.current !== seq) return;
+
+      // Resolve December T-1 baseline: prioritize Final BRS & Paparan DB, fallback to LK Des T-1
+      const rilisDes = extractDesPrevBaselineFromRilis(rilisDbState, baselineYear);
+      const nextDesMap: Partial<Record<KabKotaCode, Record<string, number>>> = {};
+      const nextSourceMap: Partial<Record<KabKotaCode, YtdBaselineSource>> = {};
+
+      for (const code of KAB_KOTA_CODES) {
+        const brsNk = rilisDes.nkByRegion[code];
+        const brsIhk = rilisDes.ihkByRegion[code];
+        const lkDesRows = desPrevLkResult.byRegion[code];
+        const refRegionInputs =
+          lkResult.byRegion[code] ?? latestNk0Map[code] ?? stateRef.current.kabKotaInputs[code] ?? {};
+
+        const candidateCodes = new Set<string>([
+          ...Object.keys(brsNk ?? {}),
+          ...Object.keys(brsIhk ?? {}),
+          ...Object.keys(lkDesRows ?? {}),
+        ]);
+
+        const regMap: Record<string, number> = {};
+        let usedBrs = false;
+        let usedLk = false;
+
+        for (const kode of candidateCodes) {
+          const rawBrsNk = brsNk?.[kode];
+          if (rawBrsNk !== undefined && Number.isFinite(rawBrsNk) && rawBrsNk > 0) {
+            regMap[kode] = rawBrsNk;
+            usedBrs = true;
+            continue;
+          }
+
+          const rawBrsIhk = brsIhk?.[kode];
+          const refNk0 = refRegionInputs[kode]?.nk0 ?? lkDesRows?.[kode]?.nk0 ?? 0;
+          if (rawBrsIhk !== undefined && Number.isFinite(rawBrsIhk) && rawBrsIhk > 0 && refNk0 > 0) {
+            regMap[kode] = refNk0 * (rawBrsIhk / 100);
+            usedBrs = true;
+            continue;
+          }
+
+          const lkItem = lkDesRows?.[kode];
+          if (lkItem) {
+            const nkDes = lkItem.nkPrev * (lkItem.rhCurrent / 100);
+            if (Number.isFinite(nkDes) && nkDes > 0) {
+              regMap[kode] = nkDes;
+              usedLk = true;
+            }
+          }
+        }
+
+        if (Object.keys(regMap).length > 0) {
+          nextDesMap[code] = regMap;
+          nextSourceMap[code] = usedBrs && usedLk ? 'MIXED' : usedBrs ? 'BRS' : 'LK';
+        }
+      }
+
+      setDesPrevNkState({
+        year: baselineYear,
+        byRegion: nextDesMap,
+        sourceByRegion: nextSourceMap,
+      });
 
       setState((prev) => {
         const nextInputs = { ...prev.kabKotaInputs };
@@ -527,8 +626,24 @@ export function useInflationStore() {
     void refreshFromSupabase(state.period, isPeriodSwitch);
   }, [state.period.year, state.period.month, refreshFromSupabase]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleRilisUpdated = () => {
+      void refreshFromSupabase(stateRef.current.period, false);
+    };
+    window.addEventListener(RILIS_DB_UPDATED_EVENT, handleRilisUpdated);
+    return () => {
+      window.removeEventListener(RILIS_DB_UPDATED_EVENT, handleRilisUpdated);
+    };
+  }, [refreshFromSupabase]);
+
   const activeDesPrevByRegion = useMemo(
     () => (desPrevNkState.year === state.period.year - 1 ? desPrevNkState.byRegion : {}),
+    [desPrevNkState, state.period.year]
+  );
+
+  const activeDesPrevSourceByRegion = useMemo(
+    () => (desPrevNkState.year === state.period.year - 1 ? desPrevNkState.sourceByRegion : {}),
     [desPrevNkState, state.period.year]
   );
 
@@ -542,9 +657,16 @@ export function useInflationStore() {
         state.period,
         state.kabKotaInputs,
         state.customHierarchyNodes,
-        activeDesPrevByRegion
+        activeDesPrevByRegion,
+        activeDesPrevSourceByRegion
       ),
-    [state.period, state.kabKotaInputs, state.customHierarchyNodes, activeDesPrevByRegion]
+    [
+      state.period,
+      state.kabKotaInputs,
+      state.customHierarchyNodes,
+      activeDesPrevByRegion,
+      activeDesPrevSourceByRegion,
+    ]
   );
 
   const setPeriod = useCallback((period: PeriodSelection) => {
