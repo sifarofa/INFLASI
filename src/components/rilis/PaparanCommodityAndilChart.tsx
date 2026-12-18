@@ -10,6 +10,7 @@ import {
 import { formatFullBulanTahun } from '../../utils/rilisInflasiParser';
 import { formatAndil, formatIndex, formatSignedPct } from '../../utils/formatters';
 import { downloadSvgChartAsPng, exportTableToXlsx } from '../../utils/rilisExcelAndChartExport';
+import { useRilisAppearance } from './RilisAppearanceContext';
 
 const SHORT_MONTHS_ID = [
   'Jan',
@@ -88,8 +89,12 @@ export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProp
   availablePeriods: propPeriods,
   onCustomRangeChange,
 }) => {
+  const { config, uiFontCss, numFontCss, exportAppearance } = useRilisAppearance();
   const svgRef = useRef<SVGSVGElement | null>(null);
   const pickerRef = useRef<HTMLDivElement | null>(null);
+  const headingScale = config.headingSizePx / 14;
+  const bodyScale = config.bodySizePx / 12;
+  const smallScale = config.smallSizePx / 11;
 
   const catalog = useMemo(() => getCommodityCatalog(records), [records]);
   const fallbackPeriods = useMemo(() => getAvailablePeriods(records), [records]);
@@ -377,6 +382,7 @@ export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProp
       title: `${metricTitleLabel} ${commodityDisplayName}`,
       subtitle: `${activeRegionName} · ${activeRange.startFull} – ${activeRange.endFull}`,
       omitHeader: true,
+      appearance: exportAppearance,
     });
   };
 
@@ -484,56 +490,37 @@ export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProp
             )}
           </div>
 
-          {/* Metric Toggle: MtM / YoY / Keduanya */}
-          <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5">
-            {(
-              [
-                { id: 'MOM', label: 'Andil MtM' },
-                { id: 'YOY', label: 'Andil YoY' },
-                { id: 'BOTH', label: 'MtM & YoY' },
-              ] as const
-            ).map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => setMetricMode(m.id)}
-                className={`rounded-md px-2.5 py-1 text-xs font-bold transition-colors whitespace-nowrap ${
-                  metricMode === m.id
-                    ? 'bg-slate-900 text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {m.label}
-              </button>
-            ))}
+          {/* Metric Dropdown: MtM / YoY / Keduanya */}
+          <div className="flex items-center gap-1.5">
+            <label htmlFor="comm-metric-select" className="text-[11px] font-semibold text-slate-500">
+              Indikator
+            </label>
+            <select
+              id="comm-metric-select"
+              value={metricMode}
+              onChange={(e) => setMetricMode(e.target.value as SeriesMetricMode)}
+              className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none"
+            >
+              <option value="MOM">Andil MtM</option>
+              <option value="YOY">Andil YoY</option>
+              <option value="BOTH">MtM &amp; YoY</option>
+            </select>
           </div>
 
-          {/* Color Scheme Toggle */}
-          <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5">
-            <button
-              type="button"
-              onClick={() => setPaletteMode('SLIDE_GREEN')}
-              title="Warna seperti slide paparan: Hijau (+), Merah (-)"
-              className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                paletteMode === 'SLIDE_GREEN'
-                  ? 'bg-emerald-600 text-white'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+          {/* Color Scheme Dropdown */}
+          <div className="flex items-center gap-1.5">
+            <label htmlFor="comm-palette-select" className="text-[11px] font-semibold text-slate-500">
+              Warna
+            </label>
+            <select
+              id="comm-palette-select"
+              value={paletteMode}
+              onChange={(e) => setPaletteMode(e.target.value as ColorPaletteMode)}
+              className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none"
             >
-              Hijau (+) / Merah (-)
-            </button>
-            <button
-              type="button"
-              onClick={() => setPaletteMode('BPS_ROSE')}
-              title="Konvensi BPS: Merah inflasi (+), Hijau deflasi (-)"
-              className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                paletteMode === 'BPS_ROSE'
-                  ? 'bg-rose-600 text-white'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Merah (+) / Hijau (-)
-            </button>
+              <option value="SLIDE_GREEN">Hijau (+) / Merah (-)</option>
+              <option value="BPS_ROSE">Merah (+) / Hijau (-)</option>
+            </select>
           </div>
         </div>
 
@@ -663,9 +650,9 @@ export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProp
                 x={padLeft}
                 y={26}
                 fill={headerTitleColor}
-                fontSize={17}
+                fontSize={17 * headingScale}
                 fontWeight={800}
-                fontFamily='"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif'
+                fontFamily={uiFontCss}
                 letterSpacing="0.02em"
               >
                 {`${metricTitleLabel} SELAMA ${activeRange.startUpper} - ${activeRange.endUpper}`}
@@ -688,9 +675,9 @@ export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProp
                   y={21}
                   textAnchor="middle"
                   fill="#0f172a"
-                  fontSize={11}
+                  fontSize={11 * smallScale}
                   fontWeight={800}
-                  fontFamily='"Plus Jakarta Sans", sans-serif'
+                  fontFamily={uiFontCss}
                 >
                   ●
                 </text>
@@ -698,9 +685,9 @@ export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProp
                   x={40}
                   y={22}
                   fill="#ffffff"
-                  fontSize={13.5}
+                  fontSize={13.5 * headingScale}
                   fontWeight={700}
-                  fontFamily='"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif'
+                  fontFamily={uiFontCss}
                 >
                   {commodityDisplayName}
                 </text>
@@ -709,9 +696,9 @@ export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProp
                   x={pillWidth + 16}
                   y={21}
                   fill="#64748b"
-                  fontSize={11.5}
+                  fontSize={11.5 * bodyScale}
                   fontWeight={600}
-                  fontFamily='"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif'
+                  fontFamily={uiFontCss}
                 >
                   {`${activeRegionName} · ${effectiveCommodity.kodeKomoditas}`}
                 </text>
@@ -760,9 +747,9 @@ export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProp
                         x={padLeft}
                         y={panelTop + 14}
                         fill="#0f172a"
-                        fontSize={12.5}
+                        fontSize={12.5 * bodyScale}
                         fontWeight={800}
-                        fontFamily='"Plus Jakarta Sans", sans-serif'
+                        fontFamily={uiFontCss}
                       >
                         {panel.title}
                       </text>
@@ -856,9 +843,9 @@ export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProp
                             textAnchor={isPositive ? 'start' : 'end'}
                             dominantBaseline="central"
                             fill="#0f172a"
-                            fontSize={actualSlotW < 26 ? 9.5 : 10.5}
+                            fontSize={(actualSlotW < 26 ? 9.5 : 10.5) * smallScale}
                             fontWeight={600}
-                            fontFamily='"Plus Jakarta Sans", -apple-system, sans-serif'
+                            fontFamily={numFontCss}
                           >
                             {labelText}
                           </text>
@@ -889,9 +876,9 @@ export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProp
                           textAnchor="middle"
                           dominantBaseline="central"
                           fill="#334155"
-                          fontSize={10.5}
+                          fontSize={10.5 * smallScale}
                           fontWeight={500}
-                          fontFamily='"Plus Jakarta Sans", sans-serif'
+                          fontFamily={uiFontCss}
                         >
                           {slot.shortMonth}
                         </text>
@@ -928,9 +915,9 @@ export const PaparanCommodityAndilChart: React.FC<PaparanCommodityAndilChartProp
                             y={axisBottomY + 52}
                             textAnchor="middle"
                             fill="#1e293b"
-                            fontSize={11}
+                            fontSize={11 * bodyScale}
                             fontWeight={600}
-                            fontFamily='"Plus Jakarta Sans", sans-serif'
+                            fontFamily={uiFontCss}
                           >
                             {yg.tahun}
                           </text>

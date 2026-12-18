@@ -1,4 +1,5 @@
 import type {
+  RilisExtendedIndicator,
   RilisIndicator,
   RilisInflasiRecord,
   RilisRegionLevel,
@@ -41,12 +42,28 @@ export interface CommodityCatalogEntry {
   avgAbsAndil: number;
 }
 
-export function getAndilByIndicator(r: RilisInflasiRecord, indicator: RilisIndicator): number {
-  return indicator === 'MOM' ? r.andilMom : r.andilYoy;
+export function getRilisIndicatorLabel(indicator: RilisExtendedIndicator): string {
+  if (indicator === 'MOM') return 'MtM';
+  if (indicator === 'YTD') return 'YtD';
+  return 'YoY';
 }
 
-export function getInfByIndicator(r: RilisInflasiRecord, indicator: RilisIndicator): number {
-  return indicator === 'MOM' ? r.infMom : r.infYoy;
+export function getAndilByIndicator(
+  r: RilisInflasiRecord,
+  indicator: RilisExtendedIndicator
+): number {
+  if (indicator === 'MOM') return r.andilMom;
+  if (indicator === 'YTD') return r.andilYtd;
+  return r.andilYoy;
+}
+
+export function getInfByIndicator(
+  r: RilisInflasiRecord,
+  indicator: RilisExtendedIndicator
+): number {
+  if (indicator === 'MOM') return r.infMom;
+  if (indicator === 'YTD') return r.infYtd;
+  return r.infYoy;
 }
 
 export function getAvailablePeriods(records: RilisInflasiRecord[]): AvailablePeriodItem[] {
@@ -158,7 +175,7 @@ export function getBrsSummary(
   tahun: number,
   bulan: number,
   kodeKota: string,
-  indicator: RilisIndicator
+  indicator: RilisExtendedIndicator
 ): {
   umum: RilisInflasiRecord | null;
   inflationDrivers: RilisInflasiRecord[];
@@ -344,10 +361,12 @@ export function getKabKotaTop10(
   tahun: number,
   bulan: number,
   kodeKota: string,
-  indicator: RilisIndicator
+  indicator: RilisExtendedIndicator,
+  limit: number | 'ALL' = 10
 ): {
   topInflation: RilisInflasiRecord[];
   topDeflation: RilisInflasiRecord[];
+  allCommodities: RilisInflasiRecord[];
 } {
   const { inflationDrivers, deflationDrivers } = getBrsSummary(
     records,
@@ -356,9 +375,20 @@ export function getKabKotaTop10(
     kodeKota,
     indicator
   );
+  const allCommodities = records
+    .filter(
+      (r) =>
+        r.tahun === tahun &&
+        r.bulan === bulan &&
+        r.kodeKota === kodeKota &&
+        r.flag === 3
+    )
+    .sort((a, b) => getAndilByIndicator(b, indicator) - getAndilByIndicator(a, indicator));
+
   return {
-    topInflation: inflationDrivers.slice(0, 10),
-    topDeflation: deflationDrivers.slice(0, 10),
+    topInflation: limit === 'ALL' ? inflationDrivers : inflationDrivers.slice(0, limit),
+    topDeflation: limit === 'ALL' ? deflationDrivers : deflationDrivers.slice(0, limit),
+    allCommodities,
   };
 }
 
@@ -501,8 +531,8 @@ export function getJejerAnchored20Matrix(
   records: RilisInflasiRecord[],
   tahun: number,
   bulan: number,
-  indicator: RilisIndicator,
-  limit = 20
+  indicator: RilisExtendedIndicator,
+  limit: number | 'ALL' = 20
 ): {
   anchorCode: string;
   columns: JejerAnchoredColumn[];
@@ -545,16 +575,17 @@ export function getJejerAnchored20Matrix(
 
   const anchorRows = periodFlag3.filter((r) => r.kodeKota === anchorCode);
 
-  const selectedDef = anchorRows
+  const sortedDef = anchorRows
     .filter((r) => getAndilByIndicator(r, indicator) < -1e-6)
-    .sort((a, b) => getAndilByIndicator(a, indicator) - getAndilByIndicator(b, indicator))
-    .slice(0, limit);
-
-  const selectedInf = anchorRows
-    .filter((r) => getAndilByIndicator(r, indicator) > 1e-6)
-    .sort((a, b) => getAndilByIndicator(b, indicator) - getAndilByIndicator(a, indicator))
-    .slice(0, limit)
     .sort((a, b) => getAndilByIndicator(a, indicator) - getAndilByIndicator(b, indicator));
+  const selectedDef = limit === 'ALL' ? sortedDef : sortedDef.slice(0, limit);
+
+  const sortedInf = anchorRows
+    .filter((r) => getAndilByIndicator(r, indicator) > 1e-6)
+    .sort((a, b) => getAndilByIndicator(b, indicator) - getAndilByIndicator(a, indicator));
+  const selectedInf = (limit === 'ALL' ? sortedInf : sortedInf.slice(0, limit)).sort(
+    (a, b) => getAndilByIndicator(a, indicator) - getAndilByIndicator(b, indicator)
+  );
 
   const mapRows = (
     items: RilisInflasiRecord[],
@@ -697,7 +728,7 @@ export function getJejer20SbhMatrix(
   tahun: number,
   bulan: number,
   provinsiKode: string,
-  indicator: RilisIndicator,
+  indicator: RilisExtendedIndicator,
   top20Items: CommodityCatalogEntry[]
 ): {
   columns: RegionOptionItem[];

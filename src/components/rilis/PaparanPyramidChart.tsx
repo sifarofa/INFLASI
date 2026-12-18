@@ -8,6 +8,7 @@ import {
 } from '../../utils/rilisInflasiAnalytics';
 import { formatAndil } from '../../utils/formatters';
 import { downloadSvgChartAsPng, exportTableToXlsx } from '../../utils/rilisExcelAndChartExport';
+import { useRilisAppearance } from './RilisAppearanceContext';
 
 interface PaparanPyramidChartProps {
   records: RilisInflasiRecord[];
@@ -22,9 +23,27 @@ type PyramidMode = 'GABUNGAN' | 'PENDORONG' | 'PENAHAN';
 
 const THRESHOLD = 0.01;
 
-function truncateLabel(text: string, maxLen: number): string {
-  if (text.length <= maxLen) return text;
-  return `${text.slice(0, maxLen - 1)}…`;
+function wrapSvgLabel(text: string, maxCharsPerLine: number): string[] {
+  const clean = text.trim();
+  if (!clean) return [''];
+  if (clean.length <= maxCharsPerLine) return [clean];
+
+  const words = clean.split(/\s+/);
+  const lines: string[] = [];
+  let cur = '';
+  for (const w of words) {
+    if (!cur) {
+      cur = w;
+    } else if (`${cur} ${w}`.length <= maxCharsPerLine) {
+      cur = `${cur} ${w}`;
+    } else {
+      lines.push(cur);
+      cur = w;
+    }
+  }
+  if (cur) lines.push(cur);
+  if (lines.length <= 2) return lines;
+  return [lines[0], lines.slice(1).join(' ')];
 }
 
 export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
@@ -35,7 +54,10 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
   endSerial,
   rangeLabel,
 }) => {
+  const { config, uiFontCss, numFontCss, exportAppearance } = useRilisAppearance();
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const bodyScale = config.bodySizePx / 12;
+  const smallScale = config.smallSizePx / 11;
 
   const [pyramidMode, setPyramidMode] = useState<PyramidMode>('GABUNGAN');
   const [basis, setBasis] = useState<PyramidThresholdBasis>('ANY');
@@ -155,15 +177,27 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
       fileName: `Chart_Piramida_${pyramidMode}_${basis}_${activeRegion}.png`,
       title: `Chart Piramida Komoditas: ${modeLabel} — ${activeRegionName}`,
       subtitle: `Rentang: ${rangeLabel} (${analysis.totalAvailableMonths} bulan) · Kriteria: ${basisLabel}`,
+      appearance: exportAppearance,
     });
   };
 
   const renderButterflyPyramidSvg = () => {
     const W = 980;
-    const rowH = 30;
     const topY = 58;
+    const rowMetrics = displayedRows.map((r, idx) => {
+      const labelLines = wrapSvgLabel(`${idx + 1}. ${r.namaKomoditas}`, 27);
+      const rh = labelLines.length > 1 ? 37 : 29;
+      return { labelLines, rh };
+    });
+    const rowYOffsets: number[] = [];
+    let accRowY = topY;
+    for (const m of rowMetrics) {
+      rowYOffsets.push(accRowY);
+      accRowY += m.rh;
+    }
     const bottomPad = 48;
-    const H = Math.max(240, topY + displayedRows.length * rowH + bottomPad);
+    const plotBottom = displayedRows.length > 0 ? accRowY : topY + 120;
+    const H = Math.max(240, plotBottom + bottomPad);
 
     const centerColW = 248;
     const centerLeft = (W - centerColW) / 2;
@@ -183,8 +217,6 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
     for (let t = 0; t <= maxSideFreq; t += tickStep) ticks.push(t);
     if (ticks[ticks.length - 1] !== maxSideFreq) ticks.push(maxSideFreq);
 
-    const plotBottom = topY + displayedRows.length * rowH;
-
     return (
       <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="w-full h-auto min-w-[760px]">
         <rect x="0" y="0" width={W} height={H} fill="#ffffff" />
@@ -194,10 +226,10 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
           x={centerLeft - 12}
           y={24}
           textAnchor="end"
-          fontSize="11.5"
+          fontSize={11.5 * bodyScale}
           fontWeight="700"
           fill="#047857"
-          fontFamily="Plus Jakarta Sans, -apple-system, BlinkMacSystemFont, sans-serif"
+          fontFamily={uiFontCss}
         >
           ← Penahan Inflasi / Deflasi (Frekuensi)
         </text>
@@ -205,10 +237,10 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
           x={W / 2}
           y={24}
           textAnchor="middle"
-          fontSize="11.5"
+          fontSize={11.5 * bodyScale}
           fontWeight="700"
           fill="#0f172a"
-          fontFamily="Plus Jakarta Sans, -apple-system, BlinkMacSystemFont, sans-serif"
+          fontFamily={uiFontCss}
         >
           Komoditas · Total Kemunculan
         </text>
@@ -216,10 +248,10 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
           x={centerRight + 12}
           y={24}
           textAnchor="start"
-          fontSize="11.5"
+          fontSize={11.5 * bodyScale}
           fontWeight="700"
           fill="#be123c"
-          fontFamily="Plus Jakarta Sans, -apple-system, BlinkMacSystemFont, sans-serif"
+          fontFamily={uiFontCss}
         >
           Pendorong Inflasi (Frekuensi) →
         </text>
@@ -228,10 +260,10 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
           x={W / 2}
           y={40}
           textAnchor="middle"
-          fontSize="9.5"
+          fontSize={9.5 * smallScale}
           fontWeight="500"
           fill="#64748b"
-          fontFamily="Plus Jakarta Sans, -apple-system, BlinkMacSystemFont, sans-serif"
+          fontFamily={uiFontCss}
         >
           Diurutkan dari frekuensi kemunculan tertinggi · {basisLabel} · {analysis.totalAvailableMonths} bulan
         </text>
@@ -284,9 +316,9 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
                 x={lX}
                 y={plotBottom + 16}
                 textAnchor="middle"
-                fontSize="9.5"
+                fontSize={9.5 * smallScale}
                 fill="#64748b"
-                fontFamily="JetBrains Mono, monospace"
+                fontFamily={numFontCss}
               >
                 {tv}x
               </text>
@@ -294,9 +326,9 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
                 x={rX}
                 y={plotBottom + 16}
                 textAnchor="middle"
-                fontSize="9.5"
+                fontSize={9.5 * smallScale}
                 fill="#64748b"
-                fontFamily="JetBrains Mono, monospace"
+                fontFamily={numFontCss}
               >
                 {tv}x
               </text>
@@ -306,9 +338,10 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
 
         {/* Pyramid rows */}
         {displayedRows.map((r, idx) => {
-          const y = topY + idx * rowH;
+          const { labelLines, rh: curRowH } = rowMetrics[idx];
+          const y = rowYOffsets[idx];
           const barH = 19;
-          const barY = y + (rowH - barH) / 2;
+          const barY = y + (curRowH - barH) / 2;
           const isHovered = hoveredRow?.kodeKomoditas === r.kodeKomoditas;
 
           const defW = r.defCount > 0 ? Math.max(4, (r.defCount / maxSideFreq) * leftBarMaxW) : 0;
@@ -324,7 +357,7 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
                 x={8}
                 y={y}
                 width={W - 16}
-                height={rowH}
+                height={curRowH}
                 rx="3"
                 fill={isHovered ? '#e0f2fe' : idx % 2 === 0 ? '#f8fafc' : '#ffffff'}
               />
@@ -332,23 +365,27 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
               {/* Center label + total badge text */}
               <text
                 x={centerLeft + 8}
-                y={y + rowH / 2 + 3.5}
+                y={labelLines.length > 1 ? y + curRowH / 2 - 2.5 : y + curRowH / 2 + 3.5}
                 textAnchor="start"
-                fontSize="10"
+                fontSize={10 * bodyScale}
                 fontWeight="700"
                 fill="#0f172a"
-                fontFamily="Plus Jakarta Sans, -apple-system, BlinkMacSystemFont, sans-serif"
+                fontFamily={uiFontCss}
               >
-                {idx + 1}. {truncateLabel(r.namaKomoditas, 23)}
+                {labelLines.map((ln, lIdx) => (
+                  <tspan key={lIdx} x={centerLeft + 8} dy={lIdx === 0 ? 0 : 11.5 * bodyScale}>
+                    {ln}
+                  </tspan>
+                ))}
               </text>
               <text
                 x={centerRight - 8}
-                y={y + rowH / 2 + 3.5}
+                y={y + curRowH / 2 + 3.5}
                 textAnchor="end"
-                fontSize="9.5"
+                fontSize={9.5 * smallScale}
                 fontWeight="700"
                 fill="#475569"
-                fontFamily="JetBrains Mono, monospace"
+                fontFamily={numFontCss}
               >
                 {r.totalFreq}x
               </text>
@@ -367,12 +404,12 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
                   />
                   <text
                     x={centerLeft - defW - 6}
-                    y={y + rowH / 2 + 3.5}
+                    y={y + curRowH / 2 + 3.5}
                     textAnchor="end"
-                    fontSize="10"
+                    fontSize={10 * smallScale}
                     fontWeight="700"
                     fill="#047857"
-                    fontFamily="JetBrains Mono, monospace"
+                    fontFamily={numFontCss}
                   >
                     {r.defCount}x
                   </text>
@@ -380,11 +417,11 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
               ) : (
                 <text
                   x={centerLeft - 8}
-                  y={y + rowH / 2 + 3.5}
+                  y={y + curRowH / 2 + 3.5}
                   textAnchor="end"
-                  fontSize="9"
+                  fontSize={9 * smallScale}
                   fill="#cbd5e1"
-                  fontFamily="JetBrains Mono, monospace"
+                  fontFamily={numFontCss}
                 >
                   0x
                 </text>
@@ -404,12 +441,12 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
                   />
                   <text
                     x={centerRight + infW + 6}
-                    y={y + rowH / 2 + 3.5}
+                    y={y + curRowH / 2 + 3.5}
                     textAnchor="start"
-                    fontSize="10"
+                    fontSize={10 * smallScale}
                     fontWeight="700"
                     fill="#be123c"
-                    fontFamily="JetBrains Mono, monospace"
+                    fontFamily={numFontCss}
                   >
                     {r.infCount}x
                   </text>
@@ -417,11 +454,11 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
               ) : (
                 <text
                   x={centerRight + 8}
-                  y={y + rowH / 2 + 3.5}
+                  y={y + curRowH / 2 + 3.5}
                   textAnchor="start"
-                  fontSize="9"
+                  fontSize={9 * smallScale}
                   fill="#cbd5e1"
-                  fontFamily="JetBrains Mono, monospace"
+                  fontFamily={numFontCss}
                 >
                   0x
                 </text>
@@ -443,10 +480,10 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
           x={W / 2}
           y={H - 10}
           textAnchor="middle"
-          fontSize="10"
+          fontSize={10 * smallScale}
           fontWeight="600"
           fill="#64748b"
-          fontFamily="Plus Jakarta Sans, -apple-system, BlinkMacSystemFont, sans-serif"
+          fontFamily={uiFontCss}
         >
           Frekuensi Kemunculan (bulan dengan |andil| &gt; 0,01) · Sumbu Kiri: Penahan Inflasi | Sumbu Kanan: Pendorong Inflasi
         </text>
@@ -462,15 +499,25 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
       : 'Peringkat Piramida Komoditas Penahan Inflasi / Deflasi (-)';
 
     const W = 980;
-    const rowH = 29;
     const topY = 54;
+    const rowMetrics = displayedRows.map((r, idx) => {
+      const labelLines = wrapSvgLabel(`${idx + 1}. ${r.namaKomoditas}`, 36);
+      const rh = labelLines.length > 1 ? 37 : 29;
+      return { labelLines, rh };
+    });
+    const rowYOffsets: number[] = [];
+    let accRowY = topY;
+    for (const m of rowMetrics) {
+      rowYOffsets.push(accRowY);
+      accRowY += m.rh;
+    }
     const bottomPad = 44;
-    const H = Math.max(240, topY + displayedRows.length * rowH + bottomPad);
+    const plotBottom = displayedRows.length > 0 ? accRowY : topY + 120;
+    const H = Math.max(240, plotBottom + bottomPad);
 
     const padL = 290;
     const padR = 72;
     const plotW = W - padL - padR;
-    const plotBottom = topY + displayedRows.length * rowH;
 
     const maxFreq = Math.max(
       1,
@@ -490,10 +537,10 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
           x={padL}
           y={24}
           textAnchor="start"
-          fontSize="12"
+          fontSize={12 * bodyScale}
           fontWeight="700"
           fill={fill}
-          fontFamily="Plus Jakarta Sans, -apple-system, BlinkMacSystemFont, sans-serif"
+          fontFamily={uiFontCss}
         >
           {headerTitle}
         </text>
@@ -501,10 +548,10 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
           x={padL}
           y={40}
           textAnchor="start"
-          fontSize="9.5"
+          fontSize={9.5 * smallScale}
           fontWeight="500"
           fill="#64748b"
-          fontFamily="Plus Jakarta Sans, -apple-system, BlinkMacSystemFont, sans-serif"
+          fontFamily={uiFontCss}
         >
           Urut frekuensi kemunculan tertinggi · {basisLabel} · {analysis.totalAvailableMonths} bulan tersedia
         </text>
@@ -536,9 +583,9 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
                 x={x}
                 y={plotBottom + 16}
                 textAnchor="middle"
-                fontSize="9.5"
+                fontSize={9.5 * smallScale}
                 fill="#64748b"
-                fontFamily="JetBrains Mono, monospace"
+                fontFamily={numFontCss}
               >
                 {tv}x
               </text>
@@ -547,9 +594,10 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
         })}
 
         {displayedRows.map((r, idx) => {
-          const y = topY + idx * rowH;
+          const { labelLines, rh: curRowH } = rowMetrics[idx];
+          const y = rowYOffsets[idx];
           const barH = 19;
-          const barY = y + (rowH - barH) / 2;
+          const barY = y + (curRowH - barH) / 2;
           const count = isInf ? r.infCount : r.defCount;
           const barW = Math.max(4, (count / maxFreq) * plotW);
           const isHovered = hoveredRow?.kodeKomoditas === r.kodeKomoditas;
@@ -564,20 +612,24 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
                 x={8}
                 y={y}
                 width={W - 16}
-                height={rowH}
+                height={curRowH}
                 rx="3"
                 fill={isHovered ? '#e0f2fe' : idx % 2 === 0 ? '#f8fafc' : '#ffffff'}
               />
               <text
                 x={padL - 10}
-                y={y + rowH / 2 + 3.5}
+                y={labelLines.length > 1 ? y + curRowH / 2 - 2.5 : y + curRowH / 2 + 3.5}
                 textAnchor="end"
-                fontSize="10.5"
+                fontSize={10.5 * bodyScale}
                 fontWeight="700"
                 fill="#0f172a"
-                fontFamily="Plus Jakarta Sans, -apple-system, BlinkMacSystemFont, sans-serif"
+                fontFamily={uiFontCss}
               >
-                {idx + 1}. {truncateLabel(r.namaKomoditas, 34)}
+                {labelLines.map((ln, lIdx) => (
+                  <tspan key={lIdx} x={padL - 10} dy={lIdx === 0 ? 0 : 12 * bodyScale}>
+                    {ln}
+                  </tspan>
+                ))}
               </text>
 
               <rect
@@ -592,12 +644,12 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
 
               <text
                 x={padL + barW + 8}
-                y={y + rowH / 2 + 3.5}
+                y={y + curRowH / 2 + 3.5}
                 textAnchor="start"
-                fontSize="10.5"
+                fontSize={10.5 * smallScale}
                 fontWeight="700"
                 fill={fill}
-                fontFamily="JetBrains Mono, monospace"
+                fontFamily={numFontCss}
               >
                 {count}x
               </text>
@@ -617,10 +669,10 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
           x={padL + plotW / 2}
           y={H - 10}
           textAnchor="middle"
-          fontSize="10"
+          fontSize={10 * smallScale}
           fontWeight="600"
           fill="#64748b"
-          fontFamily="Plus Jakarta Sans, -apple-system, BlinkMacSystemFont, sans-serif"
+          fontFamily={uiFontCss}
         >
           Frekuensi Kemunculan (kali bulan dengan |andil| &gt; 0,01)
         </text>
@@ -671,60 +723,59 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
         </div>
       </div>
 
-      {/* Mode & Threshold Filter Toolbar */}
+      {/* Mode & Threshold Filter Toolbar (Dropdowns) */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/70 px-4 py-2.5">
-        <div className="inline-flex rounded-md bg-slate-200/70 p-0.5">
-          {(
-            [
-              { id: 'GABUNGAN', label: 'Gabungan Keduanya' },
-              { id: 'PENDORONG', label: 'Pendorong Inflasi (+)' },
-              { id: 'PENAHAN', label: 'Penahan Inflasi (-)' },
-            ] as const
-          ).map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => setPyramidMode(opt.id)}
-              className={`rounded px-2.5 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${
-                pyramidMode === opt.id
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
+        <div className="flex items-center gap-1.5">
+          <label htmlFor="pyramid-mode" className="text-[11px] font-semibold text-slate-600">
+            Kelompok
+          </label>
+          <select
+            id="pyramid-mode"
+            value={pyramidMode}
+            onChange={(e) => setPyramidMode(e.target.value as PyramidMode)}
+            className="h-8 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-slate-900 focus:outline-none"
+          >
+            <option value="GABUNGAN">Gabungan Keduanya</option>
+            <option value="PENDORONG">Pendorong Inflasi (+)</option>
+            <option value="PENAHAN">Penahan Inflasi (-)</option>
+          </select>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <label htmlFor="pyramid-basis" className="text-[11px] font-semibold text-slate-600">
-            Kriteria Ambang:
-          </label>
-          <select
-            id="pyramid-basis"
-            value={basis}
-            onChange={(e) => setBasis(e.target.value as PyramidThresholdBasis)}
-            className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 focus:border-slate-900 focus:outline-none"
-          >
-            <option value="ANY">Andil MtM atau YoY &gt; 0,01</option>
-            <option value="MOM">Khusus Andil MtM &gt; 0,01</option>
-            <option value="YOY">Khusus Andil YoY &gt; 0,01</option>
-          </select>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center gap-1.5">
+            <label htmlFor="pyramid-basis" className="text-[11px] font-semibold text-slate-600">
+              Kriteria Ambang
+            </label>
+            <select
+              id="pyramid-basis"
+              value={basis}
+              onChange={(e) => setBasis(e.target.value as PyramidThresholdBasis)}
+              className="h-8 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-slate-900 focus:outline-none"
+            >
+              <option value="ANY">Andil MtM atau YoY &gt; 0,01</option>
+              <option value="MOM">Khusus Andil MtM &gt; 0,01</option>
+              <option value="YOY">Khusus Andil YoY &gt; 0,01</option>
+            </select>
+          </div>
 
-          <label htmlFor="pyramid-limit" className="text-[11px] font-semibold text-slate-600 ml-1">
-            Tampilkan:
-          </label>
-          <select
-            id="pyramid-limit"
-            value={topLimit}
-            onChange={(e) => setTopLimit(Number(e.target.value))}
-            className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 focus:border-slate-900 focus:outline-none"
-          >
-            <option value={15}>Top 15</option>
-            <option value={20}>Top 20</option>
-            <option value={30}>Top 30</option>
-            <option value={999}>Semua ({filteredRows.length})</option>
-          </select>
+          <div className="flex items-center gap-1.5">
+            <label htmlFor="pyramid-limit" className="text-[11px] font-semibold text-slate-600">
+              Jumlah
+            </label>
+            <select
+              id="pyramid-limit"
+              value={topLimit}
+              onChange={(e) => setTopLimit(Number(e.target.value))}
+              className="h-8 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-slate-900 focus:outline-none"
+            >
+              <option value={5}>Top 5</option>
+              <option value={10}>Top 10</option>
+              <option value={15}>Top 15</option>
+              <option value={20}>Top 20</option>
+              <option value={30}>Top 30</option>
+              <option value={999}>Semua ({filteredRows.length})</option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -776,7 +827,11 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
       {/* Optional Detail Table */}
       {showDetailTable && filteredRows.length > 0 && (
         <div className="border-t border-slate-200 overflow-x-auto max-h-[380px]">
-          <table className="min-w-full text-xs border-collapse">
+          <table
+            className={`${
+              config.columnFitMode === 'relaxed' ? 'min-w-full' : 'w-auto'
+            } text-xs border-collapse`}
+          >
             <thead className="bg-slate-50 text-slate-700 sticky top-0 z-10 border-b border-slate-200">
               <tr>
                 <th className="px-3 py-2 text-center font-semibold w-10">#</th>
@@ -797,7 +852,7 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
                   className="hover:bg-slate-50"
                 >
                   <td className="px-3 py-2 text-center font-mono text-slate-500">{idx + 1}</td>
-                  <td className="px-3 py-2 font-semibold text-slate-900 whitespace-nowrap">
+                  <td className="px-3 py-2 font-semibold text-slate-900 whitespace-normal break-words leading-snug min-w-[150px] max-w-[235px]">
                     {r.namaKomoditas}
                   </td>
                   <td className="px-3 py-2 text-right font-mono tabular-nums font-bold text-rose-700">

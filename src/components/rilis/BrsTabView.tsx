@@ -12,6 +12,7 @@ import { formatAndil, formatIndex, formatSignedPct } from '../../utils/formatter
 import { exportTableToXlsx } from '../../utils/rilisExcelAndChartExport';
 import { useTableSort } from '../../hooks/useTableSort';
 import { CompactToolbar } from '../ui/CompactToolbar';
+import { useRilisAppearance } from './RilisAppearanceContext';
 
 interface BrsTabViewProps {
   records: RilisInflasiRecord[];
@@ -28,8 +29,9 @@ function valueTextClass(val: number): string {
 }
 
 export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
+  const { config } = useRilisAppearance();
   const [activeSubTab, setActiveSubTab] = useState<BrsSubTab>('komoditas');
-  const [commodityLimit, setCommodityLimit] = useState<'10' | '20' | 'ALL'>('10');
+  const [commodityLimit, setCommodityLimit] = useState<'5' | '10' | '20' | '50' | 'ALL'>('10');
   const [commoditySearch, setCommoditySearch] = useState('');
   const [kabSearch, setKabSearch] = useState('');
 
@@ -363,11 +365,15 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
               <select
                 aria-label="Jumlah top komoditas"
                 value={commodityLimit}
-                onChange={(e) => setCommodityLimit(e.target.value as '10' | '20' | 'ALL')}
+                onChange={(e) =>
+                  setCommodityLimit(e.target.value as '5' | '10' | '20' | '50' | 'ALL')
+                }
                 className="h-8 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-slate-900 focus:outline-none"
               >
+                <option value="5">Top 5</option>
                 <option value="10">Top 10</option>
                 <option value="20">Top 20</option>
+                <option value="50">Top 50</option>
                 <option value="ALL">Semua</option>
               </select>
             }
@@ -393,7 +399,11 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
                 <span className="text-[11px] font-semibold text-rose-700">● Andil Positif (+)</span>
               </div>
               <div className="overflow-x-auto max-h-[540px]">
-                <table className="min-w-full text-xs border-collapse">
+                <table
+                  className={`${
+                    config.columnFitMode === 'relaxed' ? 'min-w-full' : 'w-auto'
+                  } text-xs border-collapse`}
+                >
                   <thead className="bg-slate-50 text-slate-600 sticky top-0 z-10 border-b border-slate-200">
                     <tr>
                       <th className="px-3 py-2 text-center font-semibold w-10">#</th>
@@ -417,9 +427,9 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
                           <td className="px-3 py-2 text-center font-mono text-slate-400 tabular-nums">
                             {idx + 1}
                           </td>
-                          <td className="px-3 py-2">
+                          <td className="px-3 py-2 whitespace-normal break-words leading-snug min-w-[150px] max-w-[235px]">
                             <div className="font-semibold text-slate-900">{r.namaKomoditas}</div>
-                            <div className="text-[11px] text-slate-500 truncate max-w-[230px]">
+                            <div className="text-[11px] text-slate-500">
                               {r.kelompokNama}
                             </div>
                           </td>
@@ -462,7 +472,11 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
                 <span className="text-[11px] font-semibold text-emerald-700">● Andil Negatif (-)</span>
               </div>
               <div className="overflow-x-auto max-h-[540px]">
-                <table className="min-w-full text-xs border-collapse">
+                <table
+                  className={`${
+                    config.columnFitMode === 'relaxed' ? 'min-w-full' : 'w-auto'
+                  } text-xs border-collapse`}
+                >
                   <thead className="bg-slate-50 text-slate-600 sticky top-0 z-10 border-b border-slate-200">
                     <tr>
                       <th className="px-3 py-2 text-center font-semibold w-10">#</th>
@@ -486,9 +500,9 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
                           <td className="px-3 py-2 text-center font-mono text-slate-400 tabular-nums">
                             {idx + 1}
                           </td>
-                          <td className="px-3 py-2">
+                          <td className="px-3 py-2 whitespace-normal break-words leading-snug min-w-[150px] max-w-[235px]">
                             <div className="font-semibold text-slate-900">{r.namaKomoditas}</div>
-                            <div className="text-[11px] text-slate-500 truncate max-w-[230px]">
+                            <div className="text-[11px] text-slate-500">
                               {r.kelompokNama}
                             </div>
                           </td>
@@ -542,7 +556,11 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
           />
 
           <div className="overflow-x-auto max-h-[600px]">
-            <table className="min-w-full text-xs border-collapse">
+            <table
+              className={`${
+                config.columnFitMode === 'relaxed' ? 'min-w-full' : 'w-auto'
+              } text-xs border-collapse`}
+            >
               <thead className="bg-slate-50 text-slate-700 sticky top-0 z-20 border-b border-slate-200">
                 <tr>
                   <th
@@ -553,7 +571,9 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
                   </th>
                   <th
                     rowSpan={2}
-                    className="sticky left-14 z-30 bg-slate-50 px-3 py-2 text-left font-semibold border-r border-slate-200 min-w-[230px]"
+                    className={`sticky left-14 z-30 bg-slate-50 px-3 py-2 text-left font-semibold border-r border-slate-200 ${
+                      config.columnFitMode === 'relaxed' ? 'min-w-[230px]' : 'min-w-[165px]'
+                    }`}
                   >
                     Kelompok Pengeluaran
                   </th>
@@ -669,7 +689,11 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
           />
 
           <div className="overflow-x-auto max-h-[560px]">
-            <table className="min-w-full text-xs border-collapse">
+            <table
+              className={`${
+                config.columnFitMode === 'relaxed' ? 'min-w-full' : 'w-auto'
+              } text-xs border-collapse`}
+            >
               <thead className="bg-slate-50 text-slate-700 sticky top-0 z-10 border-b border-slate-200">
                 <tr>
                   <th className="px-3 py-2 text-center font-semibold w-12">No</th>

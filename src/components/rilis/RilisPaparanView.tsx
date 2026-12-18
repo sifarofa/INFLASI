@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   Database,
@@ -6,6 +6,7 @@ import {
   Globe2,
   Loader2,
   Presentation,
+  Sliders,
 } from 'lucide-react';
 import type {
   GlobalRilisFilter,
@@ -43,6 +44,12 @@ import { KelolaDataModal } from './KelolaDataModal';
 import { BrsTabView } from './BrsTabView';
 import { LintasWilayahTabView } from './LintasWilayahTabView';
 import { PaparanKalbarTabView } from './PaparanKalbarTabView';
+import {
+  applyAppearanceVarsToElement,
+  RilisAppearanceProvider,
+  useRilisAppearance,
+} from './RilisAppearanceContext';
+import { RilisAppearanceModal } from './RilisAppearanceModal';
 
 interface RilisPaparanViewProps {
   connectionStatus: SupabaseConnectionStatus;
@@ -61,10 +68,16 @@ const DEFAULT_KALBAR_REGIONS = [
   { kodeKota: '6172', namaKota: 'KOTA SINGKAWANG' },
 ];
 
-export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
+const RilisPaparanViewInner: React.FC<RilisPaparanViewProps> = ({
   connectionStatus,
 }) => {
+  const scopeRef = useRef<HTMLDivElement | null>(null);
+  const { config, uiFontCss, numFontCss, openCustomizer } = useRilisAppearance();
   const [dbState, setDbState] = useState<RilisDatabaseState>(createEmptyRilisDatabaseState);
+
+  useEffect(() => {
+    applyAppearanceVarsToElement(scopeRef.current, config, uiFontCss, numFontCss);
+  }, [config, uiFontCss, numFontCss]);
   const [isRestoring, setIsRestoring] = useState<boolean>(true);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -419,7 +432,11 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
   );
 
   return (
-    <div className="-mx-3 sm:-mx-5 -mt-4 min-h-[calc(100vh-3rem)] lg:min-h-screen bg-slate-50 flex flex-col">
+    <div
+      ref={scopeRef}
+      data-rilis-fit={config.columnFitMode}
+      className="rilis-scope -mx-3 sm:-mx-5 -mt-4 min-h-[calc(100vh-3rem)] lg:min-h-screen bg-slate-50 flex flex-col"
+    >
       {/* Thin Top Navigation Bar */}
       <div className="bg-white border-b border-slate-200 px-4 sm:px-6 h-12 flex items-center justify-between gap-4">
         <div className="flex items-center gap-5 min-w-0">
@@ -469,6 +486,15 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
             )}
             <span>{dataStatusBadge}</span>
           </span>
+
+          <button
+            type="button"
+            onClick={() => openCustomizer('font')}
+            className="h-8 inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Sliders className="h-3.5 w-3.5 text-slate-600" />
+            <span>Tampilan &amp; Font</span>
+          </button>
 
           <button
             type="button"
@@ -569,26 +595,25 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
           </div>
         </div>
 
-        {/* Toggle [MtM | YoY] */}
-        <div
-          className="inline-flex items-center rounded-lg bg-slate-100 p-0.5 shrink-0"
-          role="group"
-          aria-label="Indikator Inflasi"
-        >
-          {(['MOM', 'YOY'] as RilisIndicator[]).map((ind) => (
-            <button
-              key={ind}
-              type="button"
-              onClick={() => setFilter((prev) => ({ ...prev, indicator: ind }))}
-              className={`rounded-md px-3 py-1 text-xs font-bold transition-colors whitespace-nowrap ${
-                effectiveFilter.indicator === ind
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {ind === 'MOM' ? 'MtM' : 'YoY'}
-            </button>
-          ))}
+        {/* Dropdown Indikator [MtM | YoY] */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <label htmlFor="rilis-indikator" className="text-xs font-medium text-slate-500">
+            Indikator
+          </label>
+          <select
+            id="rilis-indikator"
+            value={effectiveFilter.indicator}
+            onChange={(e) =>
+              setFilter((prev) => ({
+                ...prev,
+                indicator: e.target.value as RilisIndicator,
+              }))
+            }
+            className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-bold text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
+          >
+            <option value="MOM">MtM (Bulanan)</option>
+            <option value="YOY">YoY (Tahunan)</option>
+          </select>
         </div>
       </div>
 
@@ -684,6 +709,14 @@ export const RilisPaparanView: React.FC<RilisPaparanViewProps> = ({
         onRestoreBackupJson={handleRestoreBackupJson}
         onClearDatabase={handleClearDatabase}
       />
+
+      <RilisAppearanceModal />
     </div>
   );
 };
+
+export const RilisPaparanView: React.FC<RilisPaparanViewProps> = (props) => (
+  <RilisAppearanceProvider>
+    <RilisPaparanViewInner {...props} />
+  </RilisAppearanceProvider>
+);

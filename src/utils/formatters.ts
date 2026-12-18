@@ -34,13 +34,11 @@ export function formatIndex(val: number, decimals = 2): string {
 export function formatSignedPct(val: number, decimals = 2): string {
   if (!Number.isFinite(val)) return '—';
   const rounded = Math.abs(val) < Math.pow(10, -(decimals + 2)) ? 0 : val;
-  const sign = rounded > 0 ? '+' : '';
-  return `${sign}${formatNumber(rounded, decimals)}%`;
+  return `${formatNumber(rounded, decimals)}%`;
 }
 
 export function formatAndil(val: number, decimals = 4): string {
   if (!Number.isFinite(val)) return '—';
   const rounded = Math.abs(val) < 1e-9 ? 0 : val;
-  const sign = rounded > 0 ? '+' : '';
-  return `${sign}${formatNumber(rounded, decimals)}`;
+  return formatNumber(rounded, decimals);
 }

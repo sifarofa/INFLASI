@@ -1,5 +1,6 @@
 export type RilisRegionLevel = 'NASIONAL' | 'PROVINSI' | 'KABKOTA';
 export type RilisIndicator = 'MOM' | 'YOY';
+export type RilisExtendedIndicator = 'MOM' | 'YTD' | 'YOY';
 export type RilisUploadMode = 'BASELINE' | 'BULANAN';
 export type RilisSubTab = 'brs' | 'lintas_wilayah' | 'paparan';
 
