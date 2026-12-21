@@ -25,7 +25,7 @@ import { exportAllRegionsWorkbook, exportSingleRegionWorkbook } from './utils/ex
 import { LoginLandingView } from './components/LoginLandingView';
 import { DashboardView } from './components/DashboardView';
 import { LembarKerjaView } from './components/LembarKerjaView';
-import { UpdateDataView } from './components/UpdateDataView';
+import { PusatUploadView } from './components/PusatUploadView';
 import { RespondentRHView } from './components/RespondentRHView';
 import { AngkaSementaraRankingView } from './components/AngkaSementaraRankingView';
 import { RilisPaparanView } from './components/rilis/RilisPaparanView';
@@ -128,7 +128,7 @@ export default function App() {
     ? [
         { id: 'dashboard', label: 'Dashboard', icon: BarChart3 },
         { id: 'lk', label: 'Lembar Kerja', icon: Table2 },
-        { id: 'update', label: 'Update Data', icon: UploadCloud },
+        { id: 'update', label: 'Pusat Upload', icon: UploadCloud },
         { id: 'responden', label: 'RH Responden', icon: Users },
         { id: 'ranking', label: 'Ranking INF(MoM)', icon: Trophy },
         { id: 'rilis', label: 'Rilis & Paparan', icon: Presentation },
@@ -193,6 +193,14 @@ export default function App() {
   const topbarRegionOptions = isKabKotaScopedTab
     ? REGIONS.filter((r) => !r.isAggregated)
     : REGIONS;
+
+  const yearOptions = Array.from(
+    new Set([
+      2020, 2021, 2022, 2023, 2024, 2025, 2026, 2027, 2028, 2029, 2030,
+      period.year,
+      ...availablePeriods.map((p) => p.year),
+    ])
+  ).sort((a, b) => b - a);
 
   const dbTooltip =
     connectionStatus === 'connected'
@@ -434,17 +442,19 @@ export default function App() {
                     </option>
                   ))}
                 </select>
-                <input
+                <select
+                  id="global-year"
                   aria-label="Tahun periode"
-                  type="number"
-                  min={2020}
-                  max={2035}
                   value={period.year}
-                  onChange={(e) =>
-                    setPeriod({ ...period, year: Number(e.target.value) || period.year })
-                  }
-                  className="h-7 w-16 rounded border border-slate-300 bg-white px-2 text-xs font-mono font-semibold text-slate-900 tabular-nums focus:border-slate-900 focus:outline-none"
-                />
+                  onChange={(e) => setPeriod({ ...period, year: Number(e.target.value) })}
+                  className="h-7 rounded border border-slate-300 bg-white px-2 text-xs font-mono font-semibold text-slate-900 tabular-nums focus:border-slate-900 focus:outline-none"
+                >
+                  {yearOptions.map((y) => (
+                    <option key={y} value={y}>
+                      {y}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               {connectionStatus === 'connected' && availablePeriods.length > 0 && (
@@ -672,7 +682,7 @@ export default function App() {
         )}
 
         {safeTab === 'update' && isProvinsi && (
-          <UpdateDataView
+          <PusatUploadView
             period={period}
             selectedRegion={effectiveKabKota}
             kabKotaInputs={kabKotaInputs}
@@ -680,12 +690,19 @@ export default function App() {
             allNodes={allNodes}
             results={results}
             history={history}
+            respondentDatasets={respondentDatasets}
             userRole={session.role}
             connectionStatus={connectionStatus}
             onSelectRegion={handleSelectRegion}
             onApplyMonthlyUpload={applyMonthlyUpload}
             onRolloverPrevMonth={rolloverPrevMonthNK}
-            onNavigateToLK={handleOpenLK}
+            onSetRespondentDataset={setRespondentDataset}
+            onNavigateTab={(tab, regionCode) => {
+              if (regionCode) {
+                handleSelectRegion(regionCode);
+              }
+              handleSelectTab(tab);
+            }}
           />
         )}
 

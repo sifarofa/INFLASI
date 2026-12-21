@@ -56,6 +56,7 @@ interface KelolaDataModalProps {
   onDeletePeriod: (tahun: number, bulan: number) => Promise<void>;
   onRestoreBackupJson: (restored: RilisDatabaseState) => Promise<void>;
   onClearDatabase: () => Promise<void>;
+  embedded?: boolean;
 }
 
 type DrawerTab = 'import' | 'kelengkapan';
@@ -112,6 +113,7 @@ export const KelolaDataModal: React.FC<KelolaDataModalProps> = ({
   onDeletePeriod,
   onRestoreBackupJson,
   onClearDatabase,
+  embedded = false,
 }) => {
   const [activeTab, setActiveTab] = useState<DrawerTab>('import');
   const [uploadMode, setUploadMode] = useState<RilisUploadMode>('BASELINE');
@@ -183,7 +185,7 @@ export const KelolaDataModal: React.FC<KelolaDataModalProps> = ({
     };
   }, [selectedPeriodKey, periodMatrixStats]);
 
-  if (!isOpen) return null;
+  if (!isOpen && !embedded) return null;
 
   const processUpload = async (
     fileList: FileList | File[],
@@ -543,21 +545,40 @@ export const KelolaDataModal: React.FC<KelolaDataModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-[1px]"
-      role="dialog"
-      aria-modal="true"
+      className={
+        embedded
+          ? 'rounded-lg border border-slate-200 bg-slate-50 overflow-hidden flex flex-col'
+          : 'fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-[1px]'
+      }
+      role={embedded ? undefined : 'dialog'}
+      aria-modal={embedded ? undefined : 'true'}
       aria-labelledby="kelola-database-title"
     >
       {/* Backdrop click to close */}
-      <div className="flex-1" onClick={onClose} aria-hidden="true" />
+      {!embedded && <div className="flex-1" onClick={onClose} aria-hidden="true" />}
 
-      {/* Slide-Over Drawer */}
-      <div className="w-full max-w-4xl h-full flex flex-col bg-slate-50 border-l border-slate-200 shadow-2xl">
+      {/* Slide-Over Drawer or Embedded Panel */}
+      <div
+        className={
+          embedded
+            ? 'w-full flex flex-col bg-slate-50'
+            : 'w-full max-w-4xl h-full flex flex-col bg-slate-50 border-l border-slate-200 shadow-2xl'
+        }
+      >
         {/* Drawer Header */}
-        <div className="flex items-center justify-between gap-4 border-b border-slate-200 bg-white px-6 py-4">
+        <div
+          className={`flex items-center justify-between gap-4 border-b border-slate-200 bg-white ${
+            embedded ? 'px-4 py-3' : 'px-6 py-4'
+          }`}
+        >
           <div className="min-w-0">
-            <h2 id="kelola-database-title" className="text-base font-bold text-slate-900">
-              Kelola Database Inflasi Kalbar (6100)
+            <h2
+              id="kelola-database-title"
+              className={`${embedded ? 'text-sm' : 'text-base'} font-bold text-slate-900`}
+            >
+              {embedded
+                ? 'Database LK BRS & Rilis Inflasi Kalbar (6100)'
+                : 'Kelola Database Inflasi Kalbar (6100)'}
             </h2>
             <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
               <span className="font-mono tabular-nums font-semibold text-slate-700">
@@ -585,14 +606,16 @@ export const KelolaDataModal: React.FC<KelolaDataModalProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg border border-slate-200 bg-white p-2 text-slate-500 hover:bg-slate-50 hover:text-slate-900 transition-colors"
-            aria-label="Tutup Kelola Database"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          {!embedded && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-slate-200 bg-white p-2 text-slate-500 hover:bg-slate-50 hover:text-slate-900 transition-colors"
+              aria-label="Tutup Kelola Database"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
         </div>
 
         {/* Drawer 2-Tab Bar */}

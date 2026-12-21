@@ -36,7 +36,7 @@ import {
   exportRespondentAnalysisWorkbook,
   exportRespondentTemplateWorkbook,
 } from '../utils/excelExporter';
-import { formatIndex, formatNumber, formatSignedPct } from '../utils/formatters';
+import { formatIndex, formatNumber } from '../utils/formatters';
 import { formatShortMonthYear } from '../utils/qualityAverageCalculator';
 import { QualityPriceAverageModal } from './QualityPriceAverageModal';
 import { useTableSort } from '../hooks/useTableSort';
@@ -179,13 +179,13 @@ const ObservationNotePopoverCell: React.FC<{
         onClick={() => setOpen((v) => !v)}
         title={hasNote ? `Catatan: ${obs.catatan}` : 'Tambah catatan / reset koreksi'}
         aria-label="Catatan responden"
-        className={`relative inline-flex h-7 w-7 items-center justify-center rounded border text-xs transition-colors ${
+        className={`relative inline-flex h-6 w-6 items-center justify-center rounded border text-xs transition-colors ${
           hasNote || open
             ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
             : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-800'
         }`}
       >
-        <MessageSquare className="h-3.5 w-3.5" />
+        <MessageSquare className="h-3 w-3" />
         {hasNote && (
           <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-indigo-600" />
         )}
@@ -196,13 +196,13 @@ const ObservationNotePopoverCell: React.FC<{
         onClick={onToggleFlag}
         title={isFlagged ? 'Ditandai Perlu Perbaikan (klik untuk batal)' : 'Tandai Perlu Perbaikan'}
         aria-label="Tandai perlu perbaikan"
-        className={`inline-flex h-7 w-7 items-center justify-center rounded border text-xs transition-colors ${
+        className={`inline-flex h-6 w-6 items-center justify-center rounded border text-xs transition-colors ${
           isFlagged
             ? 'border-indigo-500 bg-indigo-600 text-white'
             : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-800'
         }`}
       >
-        <Flag className="h-3 w-3" />
+        <Flag className="h-2.5 w-2.5" />
       </button>
 
       {open && (
@@ -316,14 +316,14 @@ const EditablePriceInput: React.FC<{
           e.currentTarget.blur();
         }
       }}
-      className={`w-full rounded px-0.5 py-0 font-mono tabular-nums bg-transparent focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500 ${
-        align === 'right' ? 'text-right text-[11.5px]' : 'text-center text-[10px]'
+      className={`w-full rounded border border-transparent hover:border-slate-300 px-[3px] py-1 font-sans text-[11.5px] tracking-[-0.025em] tabular-nums bg-transparent focus:border-indigo-500 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500 transition-colors ${
+        align === 'right' ? 'text-right' : 'text-center'
       } ${
         edited
           ? 'font-extrabold text-indigo-900'
           : value
-          ? 'font-bold text-slate-950'
-          : 'font-medium text-slate-400 focus:text-slate-950'
+          ? 'font-semibold text-slate-900'
+          : 'font-medium text-slate-400 focus:text-slate-900'
       }`}
     />
   );
@@ -363,8 +363,6 @@ const FREQUENCY_META: Record<
 };
 
 type MovementFilter = 'ALL' | 'UP' | 'DOWN' | 'FLAT' | 'MISSING' | 'FLAGGED';
-type TableViewMode = 'OBSERVATIONS' | 'COMMODITY_SUMMARY';
-type DetailMode = 'RINGKAS' | 'LENGKAP';
 type RespSortKey =
   | 'KOMODITAS'
   | 'KUALITAS'
@@ -399,8 +397,6 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
   const targetMeta = getRegionInfo(targetRegion);
 
   const [frequency, setFrequency] = useState<RespondentFrequency>('MINGGUAN');
-  const [tableView, setTableView] = useState<TableViewMode>('OBSERVATIONS');
-  const [detailMode, setDetailMode] = useState<DetailMode>('RINGKAS');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [commodityFilter, setCommodityFilter] = useState<string>('ALL');
   const [marketTypeFilter, setMarketTypeFilter] = useState<string>('ALL');
@@ -581,16 +577,6 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
     return { total: obs.length, up, down, flat, missing, flagged };
   }, [currentDataset]);
 
-  const flaggedCountByCommodity = useMemo(() => {
-    const map: Record<string, number> = {};
-    for (const o of currentDataset?.observations ?? []) {
-      if (o.perluPerbaikan || o.hargaDiperbaiki) {
-        map[o.kodeKomoditas] = (map[o.kodeKomoditas] ?? 0) + 1;
-      }
-    }
-    return map;
-  }, [currentDataset]);
-
   const marketTypes = useMemo(() => {
     const obs = currentDataset?.observations ?? [];
     return Array.from(new Set(obs.map((o) => o.jenisPasar).filter(Boolean)));
@@ -680,55 +666,6 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
     searchQuery,
     sortKey,
     sortDir,
-  ]);
-
-  const filteredSummaries = useMemo(() => {
-    const list = currentDataset?.commoditySummaries ?? [];
-    const q = searchQuery.trim().toLowerCase();
-    return list
-      .filter((s) => {
-        if (commodityFilter !== 'ALL' && s.kodeKomoditas !== commodityFilter) return false;
-        if (movementFilter === 'UP' && (s.calculatedRH === null || s.calculatedRH <= 100.001))
-          return false;
-        if (movementFilter === 'DOWN' && (s.calculatedRH === null || s.calculatedRH >= 99.999))
-          return false;
-        if (
-          movementFilter === 'FLAT' &&
-          (s.calculatedRH === null || Math.abs(s.calculatedRH - 100) > 0.001)
-        )
-          return false;
-        if (movementFilter === 'MISSING' && s.calculatedRH !== null) return false;
-        if (movementFilter === 'FLAGGED' && !(flaggedCountByCommodity[s.kodeKomoditas] > 0))
-          return false;
-        if (q) {
-          const hay = `${s.kodeKomoditas} ${s.komoditas}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        if (sortKey === 'KOMODITAS') {
-          const cmp = a.kodeKomoditas.localeCompare(b.kodeKomoditas);
-          return sortDir === 'asc' ? cmp : -cmp;
-        }
-        if (sortKey === 'FLAGGED') {
-          const fa = flaggedCountByCommodity[a.kodeKomoditas] ?? 0;
-          const fb = flaggedCountByCommodity[b.kodeKomoditas] ?? 0;
-          if (fa !== fb) return sortDir === 'desc' ? fb - fa : fa - fb;
-        }
-        const va = a.calculatedRH ?? -1;
-        const vb = b.calculatedRH ?? -1;
-        if (va === vb) return a.kodeKomoditas.localeCompare(b.kodeKomoditas);
-        return sortDir === 'desc' ? vb - va : va - vb;
-      });
-  }, [
-    currentDataset,
-    commodityFilter,
-    movementFilter,
-    searchQuery,
-    sortKey,
-    sortDir,
-    flaggedCountByCommodity,
   ]);
 
   const totalPages = Math.max(1, Math.ceil(filteredObservations.length / pageSize));
@@ -1092,31 +1029,6 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
             <CompactToolbar
               filters={
                 <>
-                  <div className="inline-flex rounded-md border border-slate-200 bg-slate-100 p-0.5">
-                    <button
-                      type="button"
-                      onClick={() => setTableView('OBSERVATIONS')}
-                      className={`rounded px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
-                        tableView === 'OBSERVATIONS'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      Responden ({filteredObservations.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTableView('COMMODITY_SUMMARY')}
-                      className={`rounded px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
-                        tableView === 'COMMODITY_SUMMARY'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      Ringkasan ({filteredSummaries.length})
-                    </button>
-                  </div>
-
                   <select
                     id="resp-comm"
                     aria-label="Filter Komoditas"
@@ -1125,7 +1037,7 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                       setCommodityFilter(e.target.value);
                       setCurrentPage(1);
                     }}
-                    className="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none max-w-[180px]"
+                    className="h-8 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none max-w-[210px]"
                   >
                     <option value="ALL">
                       Semua Komoditas ({currentDataset.commoditySummaries.length})
@@ -1137,25 +1049,23 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                     ))}
                   </select>
 
-                  {tableView === 'OBSERVATIONS' && (
-                    <select
-                      id="resp-mkt"
-                      aria-label="Filter Jenis Pasar"
-                      value={marketTypeFilter}
-                      onChange={(e) => {
-                        setMarketTypeFilter(e.target.value);
-                        setCurrentPage(1);
-                      }}
-                      className="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none max-w-[140px]"
-                    >
-                      <option value="ALL">Semua Pasar</option>
-                      {marketTypes.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
-                  )}
+                  <select
+                    id="resp-mkt"
+                    aria-label="Filter Jenis Pasar"
+                    value={marketTypeFilter}
+                    onChange={(e) => {
+                      setMarketTypeFilter(e.target.value);
+                      setCurrentPage(1);
+                    }}
+                    className="h-8 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none max-w-[155px]"
+                  >
+                    <option value="ALL">Semua Pasar</option>
+                    {marketTypes.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
 
                   <select
                     id="resp-mov"
@@ -1165,7 +1075,7 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                       setMovementFilter(e.target.value as MovementFilter);
                       setCurrentPage(1);
                     }}
-                    className="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none"
+                    className="h-8 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none"
                   >
                     <option value="ALL">Semua RH</option>
                     <option value="UP">Naik (&gt;100)</option>
@@ -1183,162 +1093,400 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                   setCurrentPage(1);
                 },
                 placeholder: 'Cari toko, pasar, komoditas...',
-                widthClassName: 'w-44 sm:w-48',
+                widthClassName: 'w-44 sm:w-52',
               }}
               rightSlot={
-                tableView === 'OBSERVATIONS' ? (
-                  <div className="flex items-center gap-1.5">
-                    {detailMode === 'LENGKAP' && (
-                      <button
-                        type="button"
-                        onClick={() => setHidePrevPrice((v) => !v)}
-                        title={hidePrevPrice ? 'Tampilkan kolom Harga N-1' : 'Sembunyikan Harga N-1'}
-                        className={`h-8 inline-flex items-center gap-1 rounded-md border px-2 text-xs font-semibold transition-colors whitespace-nowrap ${
-                          hidePrevPrice
-                            ? 'border-sky-500 bg-sky-50 text-sky-900'
-                            : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                        }`}
-                      >
-                        {hidePrevPrice ? (
-                          <Eye className="h-3.5 w-3.5" />
-                        ) : (
-                          <EyeOff className="h-3.5 w-3.5" />
-                        )}
-                        <span className="hidden xl:inline">N-1</span>
-                      </button>
-                    )}
-
-                    <div className="inline-flex rounded-md border border-slate-200 bg-slate-100 p-0.5">
-                      <button
-                        type="button"
-                        onClick={() => setDetailMode('RINGKAS')}
-                        className={`rounded px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
-                          detailMode === 'RINGKAS'
-                            ? 'bg-white text-slate-900 shadow-xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        Ringkas
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDetailMode('LENGKAP')}
-                        className={`rounded px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
-                          detailMode === 'LENGKAP'
-                            ? 'bg-white text-slate-900 shadow-xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        Lengkap ({frequency === 'BULANAN' ? 'Bln' : 'M1–M5'})
-                      </button>
-                    </div>
-                  </div>
-                ) : undefined
+                <button
+                  type="button"
+                  onClick={() => setHidePrevPrice((v) => !v)}
+                  title={hidePrevPrice ? 'Tampilkan kolom Harga N-1' : 'Sembunyikan kolom Harga N-1'}
+                  className={`h-8 inline-flex items-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    hidePrevPrice
+                      ? 'border-sky-500 bg-sky-50 text-sky-900'
+                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {hidePrevPrice ? (
+                    <Eye className="h-3.5 w-3.5" />
+                  ) : (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  )}
+                  <span>{hidePrevPrice ? 'Tampilkan N-1' : 'Sembunyikan N-1'}</span>
+                </button>
               }
             />
 
-            {tableView === 'COMMODITY_SUMMARY' ? (
-              <div className="overflow-y-auto overflow-x-hidden max-h-[68vh]">
-                <table className="w-full table-fixed text-left border-collapse text-[11px]">
-                  <colgroup>
-                    <col className="w-[46%]" />
-                    <col className="w-[11%]" />
-                    <col className="w-[15%]" />
-                    <col className="w-[16%]" />
-                    <col className="w-[12%]" />
-                  </colgroup>
-                  <thead className="sticky top-0 z-20 bg-slate-100 border-b border-slate-300 text-[11px] font-bold text-slate-900 select-none">
-                    <tr>
+            <>
+              <div className="overflow-auto max-h-[70vh]">
+                <table className="w-max min-w-full text-left border-separate border-spacing-0 text-[12px]">
+                  <thead className="sticky top-0 z-20 text-[11px] font-bold text-slate-900 select-none">
+                    {/* Header Row 1: Locked Left Columns + Grouped N-1 / N + Summary */}
+                    <tr className="leading-tight">
                       <th
-                        onClick={() => toggleSort('KOMODITAS')}
-                        className="py-2 px-2.5 border-r border-slate-200 cursor-pointer hover:bg-slate-200/70"
+                        rowSpan={2}
+                        className="sticky left-0 z-30 w-[136px] min-w-[136px] max-w-[136px] sm:w-[162px] sm:min-w-[162px] sm:max-w-[162px] bg-slate-100 py-2 px-2 border-b border-r border-slate-300 align-middle"
                       >
-                        <span className="inline-flex items-center gap-1">
-                          Kode &amp; Komoditas {renderSortIcon('KOMODITAS')}
+                        <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5">
+                          <button
+                            type="button"
+                            onClick={() => toggleSort('KOMODITAS')}
+                            className="inline-flex items-center gap-0.5 text-slate-950 hover:text-black"
+                          >
+                            <span>Komoditas</span>
+                            {renderSortIcon('KOMODITAS')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleSort('KUALITAS')}
+                            className="inline-flex items-center gap-0.5 text-[10.5px] font-bold text-slate-600 hover:text-slate-950"
+                          >
+                            <span>/ Kualitas</span>
+                            {renderSortIcon('KUALITAS')}
+                          </button>
+                        </div>
+                      </th>
+                      <th
+                        rowSpan={2}
+                        className="sticky left-[136px] sm:left-[162px] z-30 w-[114px] min-w-[114px] max-w-[114px] sm:w-[128px] sm:min-w-[128px] sm:max-w-[128px] bg-slate-100 py-2 px-2 border-b border-r-2 border-slate-300 shadow-[3px_0_6px_-3px_rgba(15,23,42,0.12)] align-middle"
+                      >
+                        <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5">
+                          <button
+                            type="button"
+                            onClick={() => toggleSort('RESPONDEN')}
+                            className="inline-flex items-center gap-0.5 text-slate-950 hover:text-black"
+                          >
+                            <span>Responden</span>
+                            {renderSortIcon('RESPONDEN')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleSort('PASAR')}
+                            className="inline-flex items-center gap-0.5 text-[10.5px] font-bold text-slate-600 hover:text-slate-950"
+                          >
+                            <span>/ Pasar</span>
+                            {renderSortIcon('PASAR')}
+                          </button>
+                        </div>
+                      </th>
+                      {!hidePrevPrice && (
+                        <th
+                          colSpan={meta.periodCols.length}
+                          className="bg-slate-100 py-1 px-1 text-center border-b border-r-2 border-b-sky-400 border-r-slate-300 text-sky-950"
+                        >
+                          <div className="inline-flex items-center gap-1">
+                            <span>Harga N-1</span>
+                            <button
+                              type="button"
+                              onClick={() => setHidePrevPrice(true)}
+                              title="Sembunyikan kolom Harga N-1"
+                              aria-label="Sembunyikan kolom Harga N-1"
+                              className="rounded p-0.5 text-slate-500 hover:bg-slate-200 hover:text-slate-900"
+                            >
+                              <EyeOff className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </th>
+                      )}
+                      <th
+                        colSpan={meta.periodCols.length}
+                        className="bg-amber-50 py-1 px-1 text-center border-b border-r-2 border-b-amber-400 border-r-slate-300 text-amber-950"
+                      >
+                        Harga N <span className="font-normal text-[10px] text-amber-800">(edit)</span>
+                      </th>
+                      <th
+                        rowSpan={2}
+                        onClick={() => toggleSort('AVG_PREV')}
+                        title="Rata-rata geometrik (Geomean) harga N-1"
+                        className="w-[68px] min-w-[68px] bg-slate-100 py-2 px-1 text-right border-b border-r border-slate-200 cursor-pointer hover:bg-slate-200 align-middle"
+                      >
+                        <span className="inline-flex items-center justify-end gap-0.5">
+                          <span className="leading-tight">
+                            Rata²
+                            <span className="block text-[9.5px] font-semibold text-slate-500">
+                              N-1
+                            </span>
+                          </span>
+                          {renderSortIcon('AVG_PREV')}
                         </span>
                       </th>
-                      <th className="py-2 px-2 text-center border-r border-slate-200">
-                        Kualitas
-                      </th>
-                      <th className="py-2 px-2 text-center border-r border-slate-200">
-                        Responden Aktif
+                      <th
+                        rowSpan={2}
+                        onClick={() => toggleSort('AVG_CURR')}
+                        title="Rata-rata geometrik (Geomean) harga N"
+                        className="w-[68px] min-w-[68px] bg-slate-100 py-2 px-1 text-right border-b border-r border-slate-200 cursor-pointer hover:bg-slate-200 align-middle"
+                      >
+                        <span className="inline-flex items-center justify-end gap-0.5">
+                          <span className="leading-tight">
+                            Rata²
+                            <span className="block text-[9.5px] font-semibold text-slate-500">
+                              N
+                            </span>
+                          </span>
+                          {renderSortIcon('AVG_CURR')}
+                        </span>
                       </th>
                       <th
+                        rowSpan={2}
                         onClick={() => toggleSort('RH')}
-                        className="py-2 px-2.5 text-right border-r border-slate-200 cursor-pointer hover:bg-slate-200/70"
+                        className="w-[66px] min-w-[66px] bg-slate-100 py-2 px-1 text-right border-b border-r border-slate-200 cursor-pointer hover:bg-slate-200 align-middle"
                       >
-                        <span className="inline-flex items-center justify-end gap-1">
-                          RH Komoditas {renderSortIcon('RH')}
+                        <span className="inline-flex items-center justify-end gap-0.5">
+                          RH {renderSortIcon('RH')}
                         </span>
                       </th>
-                      <th className="py-2 px-2.5 text-right">Perubahan (%)</th>
+                      <th
+                        rowSpan={2}
+                        onClick={() => toggleSort('FLAGGED')}
+                        className="w-[56px] min-w-[56px] bg-slate-100 py-2 px-1 text-center border-b border-slate-300 cursor-pointer hover:bg-slate-200 align-middle"
+                      >
+                        <span className="inline-flex items-center justify-center gap-0.5">
+                          Aksi {renderSortIcon('FLAGGED')}
+                        </span>
+                      </th>
+                    </tr>
+
+                    {/* Header Row 2: Separate Sub-Columns per Week / Month */}
+                    <tr className="text-[11px] font-mono font-bold">
+                      {!hidePrevPrice &&
+                        meta.periodCols.map((col, idx) => {
+                          const k: RespSortKey = `PREV_${idx}`;
+                          const isLast = idx === meta.periodCols.length - 1;
+                          return (
+                            <th
+                              key={`prev-hdr-${col}`}
+                              onClick={() => toggleSort(k)}
+                              title={`Urutkan Harga N-1 ${col}`}
+                              className={`w-[66px] min-w-[66px] bg-slate-50 py-1 px-1 text-right border-b border-slate-300 cursor-pointer hover:bg-slate-200 text-slate-700 ${
+                                isLast ? 'border-r-2 border-r-slate-300' : 'border-r border-r-slate-200'
+                              }`}
+                            >
+                              <span className="inline-flex items-center justify-end gap-0.5">
+                                <span>{col}</span>
+                                {renderSortIcon(k)}
+                              </span>
+                            </th>
+                          );
+                        })}
+                      {meta.periodCols.map((col, idx) => {
+                        const k: RespSortKey = `CURR_${idx}`;
+                        const isLast = idx === meta.periodCols.length - 1;
+                        return (
+                          <th
+                            key={`curr-hdr-${col}`}
+                            onClick={() => toggleSort(k)}
+                            title={`Urutkan Harga N ${col}`}
+                            className={`w-[68px] min-w-[68px] bg-white py-1 px-1 text-right border-b border-slate-300 cursor-pointer hover:bg-amber-50 text-slate-800 ${
+                              isLast ? 'border-r-2 border-r-slate-300' : 'border-r border-r-slate-200'
+                            }`}
+                          >
+                            <span className="inline-flex items-center justify-end gap-0.5">
+                              <span>{col}</span>
+                              {renderSortIcon(k)}
+                            </span>
+                          </th>
+                        );
+                      })}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {filteredSummaries.length === 0 ? (
+
+                  <tbody>
+                    {pagedRows.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="py-10 text-center text-slate-600 font-medium">
-                          Tidak ada ringkasan komoditas yang cocok dengan filter.
+                        <td
+                          colSpan={6 + (hidePrevPrice ? 1 : 2) * meta.periodCols.length}
+                          className="py-12 text-center text-sm text-slate-600 font-medium border-b border-slate-100"
+                        >
+                          Tidak ada observasi responden yang cocok dengan filter.
                         </td>
                       </tr>
                     ) : (
-                      filteredSummaries.map((sum) => {
-                        const pct = sum.calculatedRH !== null ? sum.calculatedRH - 100 : null;
-                        const flagCount = flaggedCountByCommodity[sum.kodeKomoditas] ?? 0;
+                      pagedRows.map((obs, rowIdx) => {
+                        const isFlagged = Boolean(obs.perluPerbaikan);
+                        const isPriceEdited = Boolean(obs.hargaDiperbaiki);
+                        const isHighlighted = isFlagged || isPriceEdited;
+                        const isEven = rowIdx % 2 === 1;
+
+                        const stickyBg = isHighlighted
+                          ? 'bg-indigo-50 group-hover:bg-indigo-100'
+                          : isEven
+                          ? 'bg-slate-50 group-hover:bg-sky-50'
+                          : 'bg-white group-hover:bg-sky-50';
+
+                        const prevBg = isHighlighted
+                          ? 'bg-indigo-50 group-hover:bg-indigo-100'
+                          : isEven
+                          ? 'bg-slate-100/70 group-hover:bg-sky-50'
+                          : 'bg-slate-50/70 group-hover:bg-sky-50';
+
+                        const cellBg = isHighlighted
+                          ? 'bg-indigo-50 group-hover:bg-indigo-100'
+                          : isEven
+                          ? 'bg-slate-50 group-hover:bg-sky-50'
+                          : 'bg-white group-hover:bg-sky-50';
+
                         return (
-                          <tr
-                            key={sum.kodeKomoditas}
-                            onClick={() => {
-                              setCommodityFilter(sum.kodeKomoditas);
-                              setTableView('OBSERVATIONS');
-                              setCurrentPage(1);
-                            }}
-                            className={`cursor-pointer transition-colors ${
-                              flagCount > 0
-                                ? 'bg-indigo-50/40 hover:bg-indigo-50/80'
-                                : 'hover:bg-slate-50'
-                            }`}
-                          >
+                          <tr key={obs.id} className="group align-top transition-colors">
+                            {/* Locked Column 1: Komoditas & Kualitas */}
                             <td
-                              className="py-2 px-2.5 border-r border-slate-100 truncate"
-                              title={`${sum.kodeKomoditas} — ${sum.komoditas}`}
+                              className={`sticky left-0 z-10 w-[136px] min-w-[136px] max-w-[136px] sm:w-[162px] sm:min-w-[162px] sm:max-w-[162px] py-2 px-2 border-b border-r border-slate-200 ${stickyBg}`}
                             >
-                              {flagCount > 0 && (
-                                <span className="text-indigo-600 mr-1.5" title={`${flagCount} perbaikan`}>
-                                  ●
+                              <div className="font-bold text-slate-950 whitespace-normal break-words leading-snug text-[11.5px] sm:text-[12px]">
+                                {isHighlighted && (
+                                  <span
+                                    className="text-indigo-600 mr-1"
+                                    title={isPriceEdited ? 'Harga Diperbaiki' : 'Perlu Perbaikan'}
+                                  >
+                                    ●
+                                  </span>
+                                )}
+                                <span className="font-mono text-[10px] font-bold text-slate-500 mr-1">
+                                  {obs.kodeKomoditas}
                                 </span>
-                              )}
-                              <span className="font-mono text-[11px] font-bold text-slate-600 mr-2">
-                                {sum.kodeKomoditas}
-                              </span>
-                              <span className="font-bold text-slate-900">{sum.komoditas}</span>
-                              {flagCount > 0 && (
-                                <span className="ml-2 text-[10px] font-semibold text-indigo-700">
-                                  ({flagCount} perbaikan)
-                                </span>
-                              )}
+                                {obs.komoditas}
+                              </div>
+                              <div className="text-[11px] font-medium text-slate-700 whitespace-normal break-words leading-snug mt-0.5">
+                                {obs.kualitas}
+                              </div>
+                              <div className="font-mono text-[9.5px] font-medium text-slate-500 mt-0.5">
+                                {obs.kodeKualitas} · Bobot {formatNumber(obs.bobotKualitas, 2)}
+                                {isPriceEdited && (
+                                  <span className="ml-1 text-indigo-700 font-semibold">
+                                    · Diedit
+                                  </span>
+                                )}
+                              </div>
                             </td>
-                            <td className="py-2 px-2 text-center font-mono font-semibold border-r border-slate-100 text-slate-800">
-                              {sum.qualityCount}
+
+                            {/* Locked Column 2: Responden & Pasar */}
+                            <td
+                              className={`sticky left-[136px] sm:left-[162px] z-10 w-[114px] min-w-[114px] max-w-[114px] sm:w-[128px] sm:min-w-[128px] sm:max-w-[128px] py-2 px-2 border-b border-r-2 border-slate-300 shadow-[3px_0_6px_-3px_rgba(15,23,42,0.12)] ${stickyBg}`}
+                            >
+                              <div className="font-bold text-slate-950 whitespace-normal break-words leading-snug text-[11.5px] sm:text-[12px]">
+                                {obs.namaResponden}
+                              </div>
+                              <div className="text-[11px] font-medium text-slate-700 whitespace-normal break-words leading-snug mt-0.5">
+                                {obs.pasar}
+                              </div>
+                              <div className="text-[9.5px] font-medium text-slate-500 mt-0.5">
+                                {obs.jenisPasar}
+                              </div>
                             </td>
-                            <td className="py-2 px-2 text-center font-mono font-semibold border-r border-slate-100 text-slate-800">
-                              {sum.activeObservationCount} / {sum.observationCount}
+
+                            {/* Scrollable Harga N-1 Columns */}
+                            {!hidePrevPrice &&
+                              meta.periodCols.map((col, idx) => {
+                                const val = obs.prevPrices[idx] ?? null;
+                                const isLast = idx === meta.periodCols.length - 1;
+                                return (
+                                  <td
+                                    key={`${obs.id}-prev-${col}`}
+                                    title={`Harga N-1 ${col}: ${val ? formatNumber(val, 0) : 'Kosong'}`}
+                                    className={`w-[66px] min-w-[66px] py-2 px-1 text-right font-sans text-[11.5px] tracking-[-0.025em] tabular-nums align-middle border-b border-slate-200 whitespace-nowrap ${prevBg} ${
+                                      isLast ? 'border-r-2 border-r-slate-300' : 'border-r border-r-slate-200'
+                                    } ${val ? 'font-semibold text-slate-800' : 'text-slate-400'}`}
+                                  >
+                                    {val ? formatNumber(val, 0) : '—'}
+                                  </td>
+                                );
+                              })}
+
+                            {/* Scrollable Editable Harga N Columns */}
+                            {meta.periodCols.map((col, idx) => {
+                              const val = obs.currPrices[idx] ?? null;
+                              const isLast = idx === meta.periodCols.length - 1;
+                              const slotEdited = Boolean(
+                                obs.originalCurrPrices &&
+                                  obs.originalCurrPrices[idx] !== obs.currPrices[idx]
+                              );
+                              return (
+                                <td
+                                  key={`${obs.id}-curr-${col}`}
+                                  title={`Klik untuk edit ${col}: ${val ? formatNumber(val, 0) : 'Kosong'}`}
+                                  className={`w-[68px] min-w-[68px] py-1 px-px align-middle border-b border-slate-200 whitespace-nowrap ${
+                                    slotEdited ? 'bg-indigo-100/80' : cellBg
+                                  } ${
+                                    isLast ? 'border-r-2 border-r-slate-300' : 'border-r border-r-slate-200'
+                                  }`}
+                                >
+                                  <EditablePriceInput
+                                    value={val}
+                                    edited={slotEdited}
+                                    align="right"
+                                    ariaLabel={`Harga ${col} ${obs.komoditas} ${obs.namaResponden}`}
+                                    onCommit={(nextVal) =>
+                                      onUpdateObservationPrice?.(
+                                        targetRegion,
+                                        frequency,
+                                        obs.id,
+                                        idx,
+                                        nextVal
+                                      )
+                                    }
+                                  />
+                                </td>
+                              );
+                            })}
+
+                            {/* Summary Columns: Geomean N-1, Geomean N, RH, Catatan */}
+                            <td
+                              title={
+                                obs.prevAvgPrice
+                                  ? `Geomean N-1: ${formatNumber(obs.prevAvgPrice, 2)}`
+                                  : undefined
+                              }
+                              className={`w-[68px] min-w-[68px] py-2 px-1 text-right font-sans text-[11.5px] tracking-[-0.025em] tabular-nums font-semibold text-slate-800 align-middle border-b border-r border-slate-200 whitespace-nowrap ${cellBg}`}
+                            >
+                              {obs.prevAvgPrice ? formatNumber(obs.prevAvgPrice, 0) : '—'}
                             </td>
                             <td
-                              className={`py-2 px-2.5 text-right font-mono tabular-nums border-r border-slate-100 ${rhColor(
-                                sum.calculatedRH
+                              title={
+                                obs.currAvgPrice
+                                  ? `Geomean N: ${formatNumber(obs.currAvgPrice, 2)}`
+                                  : undefined
+                              }
+                              className={`w-[68px] min-w-[68px] py-2 px-1 text-right font-sans text-[11.5px] tracking-[-0.025em] tabular-nums font-bold text-slate-950 align-middle border-b border-r border-slate-200 whitespace-nowrap ${cellBg}`}
+                            >
+                              {obs.currAvgPrice ? formatNumber(obs.currAvgPrice, 0) : '—'}
+                            </td>
+                            <td
+                              className={`w-[66px] min-w-[66px] py-2 px-1 text-right font-sans text-[12px] tracking-[-0.02em] tabular-nums align-middle border-b border-r border-slate-200 whitespace-nowrap ${cellBg} ${rhColor(
+                                obs.priceRelative
                               )}`}
                             >
-                              {sum.calculatedRH !== null
-                                ? formatNumber(sum.calculatedRH, 6)
-                                : 'Kosong'}
+                              {obs.priceRelative ? formatIndex(obs.priceRelative, 3) : 'Kosong'}
                             </td>
-                            <td
-                              className={`py-2 px-2.5 text-right font-mono tabular-nums ${rhColor(
-                                sum.calculatedRH
-                              )}`}
-                            >
-                              {pct !== null ? formatSignedPct(pct, 3) : '—'}
+                            <td className={`w-[56px] min-w-[56px] py-1.5 px-0.5 align-middle border-b border-slate-200 ${cellBg}`}>
+                              <ObservationNotePopoverCell
+                                obs={obs}
+                                isFlagged={isFlagged}
+                                isPriceEdited={isPriceEdited}
+                                onToggleFlag={() =>
+                                  onUpdateObservationAnnotation?.(
+                                    targetRegion,
+                                    frequency,
+                                    obs.id,
+                                    { perluPerbaikan: !isFlagged }
+                                  )
+                                }
+                                onCommitNote={(nextNote) =>
+                                  onUpdateObservationAnnotation?.(
+                                    targetRegion,
+                                    frequency,
+                                    obs.id,
+                                    { catatan: nextNote }
+                                  )
+                                }
+                                onResetPrice={
+                                  onResetObservationPrice
+                                    ? () =>
+                                        onResetObservationPrice(
+                                          targetRegion,
+                                          frequency,
+                                          obs.id
+                                        )
+                                    : undefined
+                                }
+                              />
                             </td>
                           </tr>
                         );
@@ -1347,572 +1495,6 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                   </tbody>
                 </table>
               </div>
-            ) : (
-              <>
-                <div className="overflow-y-auto overflow-x-hidden max-h-[68vh]">
-                  <table className="w-full table-fixed text-left border-collapse text-[11px]">
-                    <colgroup>
-                      {detailMode === 'RINGKAS' ? (
-                        <>
-                          <col className="w-[34%]" />
-                          <col className="w-[26%]" />
-                          <col className="w-[11%]" />
-                          <col className="w-[11%]" />
-                          <col className="w-[9%]" />
-                          <col className="w-[9%]" />
-                        </>
-                      ) : hidePrevPrice ? (
-                        frequency === 'MINGGUAN' ? (
-                          <>
-                            <col className="w-[21%]" />
-                            <col className="w-[16%]" />
-                            <col className="w-[31%]" />
-                            <col className="w-[8.5%]" />
-                            <col className="w-[8.5%]" />
-                            <col className="w-[7.5%]" />
-                            <col className="w-[7.5%]" />
-                          </>
-                        ) : frequency === 'DWIMINGGUAN' ? (
-                          <>
-                            <col className="w-[25%]" />
-                            <col className="w-[19%]" />
-                            <col className="w-[24%]" />
-                            <col className="w-[8.5%]" />
-                            <col className="w-[8.5%]" />
-                            <col className="w-[7.5%]" />
-                            <col className="w-[7.5%]" />
-                          </>
-                        ) : (
-                          <>
-                            <col className="w-[27%]" />
-                            <col className="w-[22%]" />
-                            <col className="w-[14%]" />
-                            <col className="w-[10%]" />
-                            <col className="w-[10%]" />
-                            <col className="w-[9%]" />
-                            <col className="w-[8%]" />
-                          </>
-                        )
-                      ) : frequency === 'MINGGUAN' ? (
-                        <>
-                          <col className="w-[16%]" />
-                          <col className="w-[13%]" />
-                          <col className="w-[23%]" />
-                          <col className="w-[23%]" />
-                          <col className="w-[6.5%]" />
-                          <col className="w-[6.5%]" />
-                          <col className="w-[6%]" />
-                          <col className="w-[6%]" />
-                        </>
-                      ) : frequency === 'DWIMINGGUAN' ? (
-                        <>
-                          <col className="w-[20%]" />
-                          <col className="w-[16%]" />
-                          <col className="w-[17%]" />
-                          <col className="w-[17%]" />
-                          <col className="w-[8%]" />
-                          <col className="w-[8%]" />
-                          <col className="w-[7%]" />
-                          <col className="w-[7%]" />
-                        </>
-                      ) : (
-                        <>
-                          <col className="w-[23%]" />
-                          <col className="w-[19%]" />
-                          <col className="w-[12%]" />
-                          <col className="w-[12%]" />
-                          <col className="w-[9%]" />
-                          <col className="w-[9%]" />
-                          <col className="w-[8%]" />
-                          <col className="w-[8%]" />
-                        </>
-                      )}
-                    </colgroup>
-                    <thead className="sticky top-0 z-20 bg-slate-100 border-b border-slate-300 text-[11px] font-bold text-slate-900 select-none">
-                      <tr className="leading-tight">
-                        <th className="py-2 px-2 border-r border-slate-200 align-middle">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                            <button
-                              type="button"
-                              onClick={() => toggleSort('KOMODITAS')}
-                              className="inline-flex items-center gap-0.5 text-slate-950 hover:text-black"
-                            >
-                              <span>Komoditas</span>
-                              {renderSortIcon('KOMODITAS')}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => toggleSort('KUALITAS')}
-                              className="inline-flex items-center gap-0.5 text-[10.5px] font-bold text-slate-700 hover:text-slate-950"
-                            >
-                              <span>/ Kualitas</span>
-                              {renderSortIcon('KUALITAS')}
-                            </button>
-                          </div>
-                        </th>
-                        <th className="py-2 px-2 border-r border-slate-200 align-middle">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                            <button
-                              type="button"
-                              onClick={() => toggleSort('RESPONDEN')}
-                              className="inline-flex items-center gap-0.5 text-slate-950 hover:text-black"
-                            >
-                              <span>Responden</span>
-                              {renderSortIcon('RESPONDEN')}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => toggleSort('PASAR')}
-                              className="inline-flex items-center gap-0.5 text-[10.5px] font-bold text-slate-700 hover:text-slate-950"
-                            >
-                              <span>/ Pasar</span>
-                              {renderSortIcon('PASAR')}
-                            </button>
-                          </div>
-                        </th>
-                        {detailMode === 'LENGKAP' && !hidePrevPrice && (
-                          <th className="py-1.5 px-2 border-r border-slate-200 border-b-2 border-b-sky-500 bg-slate-100 text-slate-900 align-middle">
-                            <div className="flex flex-wrap items-center justify-between gap-1">
-                              <div className="inline-flex items-center gap-1">
-                                <span>Harga N-1</span>
-                                <button
-                                  type="button"
-                                  onClick={() => setHidePrevPrice(true)}
-                                  title="Sembunyikan kolom Harga N-1"
-                                  aria-label="Sembunyikan kolom Harga N-1"
-                                  className="rounded p-0.5 text-slate-500 hover:bg-slate-200 hover:text-slate-900"
-                                >
-                                  <EyeOff className="h-3 w-3" />
-                                </button>
-                              </div>
-                              <div className="inline-flex flex-wrap items-center gap-1">
-                                {meta.periodCols.map((col, idx) => {
-                                  const k: RespSortKey = `PREV_${idx}`;
-                                  const isActive = sortKey === k;
-                                  return (
-                                    <button
-                                      key={`prev-sort-${col}`}
-                                      type="button"
-                                      onClick={() => toggleSort(k)}
-                                      title={`Urutkan berdasarkan Harga N-1 ${col}`}
-                                      className={`inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[9.5px] font-mono font-bold transition-colors ${
-                                        isActive
-                                          ? 'bg-slate-900 text-white'
-                                          : 'bg-white text-slate-800 hover:bg-slate-200'
-                                      }`}
-                                    >
-                                      <span>{col}</span>
-                                      {isActive && renderSortIcon(k)}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          </th>
-                        )}
-                        {detailMode === 'LENGKAP' && (
-                          <th className="py-1.5 px-2 border-r border-slate-200 border-b-2 border-b-amber-500 bg-slate-100 text-slate-900 align-middle">
-                            <div className="flex flex-wrap items-center justify-between gap-1">
-                              <span>Harga N</span>
-                              <div className="inline-flex flex-wrap items-center gap-1">
-                                {meta.periodCols.map((col, idx) => {
-                                  const k: RespSortKey = `CURR_${idx}`;
-                                  const isActive = sortKey === k;
-                                  return (
-                                    <button
-                                      key={`curr-sort-${col}`}
-                                      type="button"
-                                      onClick={() => toggleSort(k)}
-                                      title={`Urutkan berdasarkan Harga N ${col}`}
-                                      className={`inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[9.5px] font-mono font-bold transition-colors ${
-                                        isActive
-                                          ? 'bg-slate-900 text-white'
-                                          : 'bg-white text-slate-800 hover:bg-slate-200'
-                                      }`}
-                                    >
-                                      <span>{col}</span>
-                                      {isActive && renderSortIcon(k)}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          </th>
-                        )}
-                        <th
-                          onClick={() => toggleSort('AVG_PREV')}
-                          title="Rata-rata geometrik (Geomean) harga N-1"
-                          className="py-2 px-1.5 text-right border-r border-slate-200 cursor-pointer hover:bg-slate-200/70 align-middle"
-                        >
-                          <span className="inline-flex items-center justify-end gap-0.5">
-                            <span>
-                              Rata² N-1
-                              <span className="block text-[9px] font-semibold text-slate-500">
-                                (Geomean)
-                              </span>
-                            </span>
-                            {renderSortIcon('AVG_PREV')}
-                          </span>
-                        </th>
-                        <th
-                          onClick={() => toggleSort('AVG_CURR')}
-                          title="Rata-rata geometrik (Geomean) harga N"
-                          className="py-2 px-1.5 text-right border-r border-slate-200 cursor-pointer hover:bg-slate-200/70 align-middle"
-                        >
-                          <span className="inline-flex items-center justify-end gap-0.5">
-                            <span>
-                              Rata² N
-                              <span className="block text-[9px] font-semibold text-slate-500">
-                                (Geomean)
-                              </span>
-                            </span>
-                            {renderSortIcon('AVG_CURR')}
-                          </span>
-                        </th>
-                        <th
-                          onClick={() => toggleSort('RH')}
-                          className="py-2 px-1.5 text-right border-r border-slate-200 cursor-pointer hover:bg-slate-200/70 align-middle"
-                        >
-                          <span className="inline-flex items-center justify-end gap-0.5">
-                            RH {renderSortIcon('RH')}
-                          </span>
-                        </th>
-                        <th
-                          onClick={() => toggleSort('FLAGGED')}
-                          className="py-2 px-1.5 text-center cursor-pointer hover:bg-slate-200/70 align-middle"
-                        >
-                          <span className="inline-flex items-center justify-center gap-1">
-                            Catatan {renderSortIcon('FLAGGED')}
-                          </span>
-                        </th>
-                      </tr>
-                    </thead>
-
-                    <tbody className="divide-y divide-slate-100">
-                      {pagedRows.length === 0 ? (
-                        <tr>
-                          <td
-                            colSpan={detailMode === 'RINGKAS' ? 6 : hidePrevPrice ? 7 : 8}
-                            className="py-10 text-center text-slate-600 font-medium"
-                          >
-                            Tidak ada observasi responden yang cocok dengan filter.
-                          </td>
-                        </tr>
-                      ) : (
-                        pagedRows.map((obs) => {
-                          const isFlagged = Boolean(obs.perluPerbaikan);
-                          const isPriceEdited = Boolean(obs.hargaDiperbaiki);
-                          const isHighlighted = isFlagged || isPriceEdited;
-                          return (
-                            <tr
-                              key={obs.id}
-                              className={
-                                isHighlighted
-                                  ? 'bg-indigo-50/45 hover:bg-indigo-50/75 transition-colors align-top'
-                                  : 'hover:bg-slate-50/90 transition-colors align-top'
-                              }
-                            >
-                              <td className="py-2 px-2 border-r border-slate-100">
-                                <div
-                                  className="font-bold text-slate-950 truncate"
-                                  title={`${obs.kodeKomoditas} — ${obs.komoditas}`}
-                                >
-                                  {isHighlighted && (
-                                    <span
-                                      className="text-indigo-600 mr-1"
-                                      title={isPriceEdited ? 'Harga Diperbaiki' : 'Perlu Perbaikan'}
-                                    >
-                                      ●
-                                    </span>
-                                  )}
-                                  <span className="font-mono text-[10.5px] font-bold text-slate-600 mr-1">
-                                    {obs.kodeKomoditas}
-                                  </span>
-                                  {obs.komoditas}
-                                </div>
-                                <div
-                                  className="text-[11px] font-medium text-slate-800 truncate mt-0.5"
-                                  title={obs.kualitas}
-                                >
-                                  {obs.kualitas}
-                                </div>
-                                <div className="font-mono text-[10px] font-medium text-slate-500 truncate mt-0.5">
-                                  {obs.kodeKualitas} · Bobot {formatNumber(obs.bobotKualitas, 2)}
-                                  {isPriceEdited && (
-                                    <span className="ml-1.5 text-indigo-700 font-semibold">
-                                      · Diedit
-                                    </span>
-                                  )}
-                                </div>
-                              </td>
-                              <td className="py-2 px-2 border-r border-slate-100">
-                                <div
-                                  className="font-bold text-slate-950 truncate"
-                                  title={obs.namaResponden}
-                                >
-                                  {obs.namaResponden}
-                                </div>
-                                <div
-                                  className="text-[11px] font-medium text-slate-800 truncate mt-0.5"
-                                  title={`${obs.pasar} (${obs.jenisPasar})`}
-                                >
-                                  {obs.pasar}
-                                </div>
-                                <div className="text-[10px] font-medium text-slate-500 truncate mt-0.5">
-                                  {obs.jenisPasar}
-                                </div>
-                              </td>
-
-                              {detailMode === 'LENGKAP' && !hidePrevPrice && (
-                                <td className="py-1.5 px-1.5 border-r border-slate-100">
-                                  {meta.periodCols.length === 1 ? (
-                                    <div className="rounded border border-slate-200 bg-slate-50/70 px-2 py-1 text-right font-mono text-[11.5px] font-semibold tabular-nums text-slate-900">
-                                      {obs.prevPrices[0] ? formatNumber(obs.prevPrices[0], 0) : '—'}
-                                    </div>
-                                  ) : meta.periodCols.length === 5 ? (
-                                    <div className="grid grid-cols-5 gap-1 font-mono tabular-nums">
-                                      {meta.periodCols.map((col, idx) => {
-                                        const val = obs.prevPrices[idx] ?? null;
-                                        return (
-                                          <div
-                                            key={`${obs.id}-prev-${col}`}
-                                            title={`${col}: ${val ? formatNumber(val, 0) : 'Kosong'}`}
-                                            className="rounded border border-slate-200 bg-slate-50/70 px-0.5 py-0.5 text-center leading-tight"
-                                          >
-                                            <div className="text-[8.5px] font-bold text-slate-600">
-                                              {col}
-                                            </div>
-                                            <div
-                                              className={`text-[10px] truncate ${
-                                                val
-                                                  ? 'font-semibold text-slate-900'
-                                                  : 'text-slate-400'
-                                              }`}
-                                            >
-                                              {val ? formatNumber(val, 0) : '—'}
-                                            </div>
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                  ) : (
-                                    <div className="grid grid-cols-2 gap-1 font-mono text-[10.5px] tabular-nums">
-                                      {meta.periodCols.map((col, idx) => {
-                                        const val = obs.prevPrices[idx] ?? null;
-                                        return (
-                                          <div
-                                            key={`${obs.id}-prev-${col}`}
-                                            className="flex items-center justify-between gap-1 rounded border border-slate-200 bg-slate-50/70 px-1.5 py-0.5"
-                                          >
-                                            <span className="text-[9.5px] font-bold text-slate-600">
-                                              {col}
-                                            </span>
-                                            <span
-                                              className={
-                                                val
-                                                  ? 'font-semibold text-slate-900'
-                                                  : 'text-slate-400'
-                                              }
-                                            >
-                                              {val ? formatNumber(val, 0) : '—'}
-                                            </span>
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                  )}
-                                </td>
-                              )}
-
-                              {detailMode === 'LENGKAP' && (
-                                <td className="py-1.5 px-1.5 border-r border-slate-100">
-                                  {meta.periodCols.length === 1 ? (
-                                    <div
-                                      className={`rounded border px-1.5 py-0.5 ${
-                                        obs.originalCurrPrices &&
-                                        obs.originalCurrPrices[0] !== obs.currPrices[0]
-                                          ? 'border-indigo-400 bg-indigo-50/70'
-                                          : 'border-slate-200 bg-white'
-                                      }`}
-                                    >
-                                      <EditablePriceInput
-                                        value={obs.currPrices[0] ?? null}
-                                        edited={Boolean(
-                                          obs.originalCurrPrices &&
-                                            obs.originalCurrPrices[0] !== obs.currPrices[0]
-                                        )}
-                                        align="right"
-                                        ariaLabel={`Harga N ${obs.komoditas} ${obs.namaResponden}`}
-                                        onCommit={(nextVal) =>
-                                          onUpdateObservationPrice?.(
-                                            targetRegion,
-                                            frequency,
-                                            obs.id,
-                                            0,
-                                            nextVal
-                                          )
-                                        }
-                                      />
-                                    </div>
-                                  ) : meta.periodCols.length === 5 ? (
-                                    <div className="grid grid-cols-5 gap-1 font-mono tabular-nums">
-                                      {meta.periodCols.map((col, idx) => {
-                                        const val = obs.currPrices[idx] ?? null;
-                                        const slotEdited = Boolean(
-                                          obs.originalCurrPrices &&
-                                            obs.originalCurrPrices[idx] !== obs.currPrices[idx]
-                                        );
-                                        return (
-                                          <div
-                                            key={`${obs.id}-curr-${col}`}
-                                            title={`Klik untuk edit ${col}: ${val ? formatNumber(val, 0) : 'Kosong'}`}
-                                            className={`rounded border px-0.5 py-0.5 text-center leading-tight ${
-                                              slotEdited
-                                                ? 'border-indigo-400 bg-indigo-50/70'
-                                                : 'border-slate-200 bg-white hover:border-slate-400'
-                                            }`}
-                                          >
-                                            <div
-                                              className={`text-[8.5px] font-bold ${
-                                                slotEdited ? 'text-indigo-800' : 'text-slate-600'
-                                              }`}
-                                            >
-                                              {col}
-                                            </div>
-                                            <EditablePriceInput
-                                              value={val}
-                                              edited={slotEdited}
-                                              align="center"
-                                              ariaLabel={`Harga ${col} ${obs.komoditas} ${obs.namaResponden}`}
-                                              onCommit={(nextVal) =>
-                                                onUpdateObservationPrice?.(
-                                                  targetRegion,
-                                                  frequency,
-                                                  obs.id,
-                                                  idx,
-                                                  nextVal
-                                                )
-                                              }
-                                            />
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                  ) : (
-                                    <div className="grid grid-cols-2 gap-1 font-mono text-[10.5px] tabular-nums">
-                                      {meta.periodCols.map((col, idx) => {
-                                        const val = obs.currPrices[idx] ?? null;
-                                        const slotEdited = Boolean(
-                                          obs.originalCurrPrices &&
-                                            obs.originalCurrPrices[idx] !== obs.currPrices[idx]
-                                        );
-                                        return (
-                                          <div
-                                            key={`${obs.id}-curr-${col}`}
-                                            title={`Klik untuk edit ${col}: ${val ? formatNumber(val, 0) : 'Kosong'}`}
-                                            className={`flex items-center justify-between gap-1 rounded border px-1.5 py-0.5 ${
-                                              slotEdited
-                                                ? 'border-indigo-400 bg-indigo-50/70'
-                                                : 'border-slate-200 bg-white hover:border-slate-400'
-                                            }`}
-                                          >
-                                            <span
-                                              className={`text-[9.5px] font-bold shrink-0 ${
-                                                slotEdited ? 'text-indigo-800' : 'text-slate-600'
-                                              }`}
-                                            >
-                                              {col}
-                                            </span>
-                                            <EditablePriceInput
-                                              value={val}
-                                              edited={slotEdited}
-                                              align="right"
-                                              ariaLabel={`Harga ${col} ${obs.komoditas} ${obs.namaResponden}`}
-                                              onCommit={(nextVal) =>
-                                                onUpdateObservationPrice?.(
-                                                  targetRegion,
-                                                  frequency,
-                                                  obs.id,
-                                                  idx,
-                                                  nextVal
-                                                )
-                                              }
-                                            />
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                  )}
-                                </td>
-                              )}
-
-                              <td
-                                title={
-                                  obs.prevAvgPrice
-                                    ? `Geomean N-1: ${formatNumber(obs.prevAvgPrice, 2)}`
-                                    : undefined
-                                }
-                                className="py-2 px-1.5 text-right font-mono text-[11.5px] tabular-nums font-semibold text-slate-800 border-r border-slate-100 truncate"
-                              >
-                                {obs.prevAvgPrice ? formatNumber(obs.prevAvgPrice, 0) : '—'}
-                              </td>
-                              <td
-                                title={
-                                  obs.currAvgPrice
-                                    ? `Geomean N: ${formatNumber(obs.currAvgPrice, 2)}`
-                                    : undefined
-                                }
-                                className="py-2 px-1.5 text-right font-mono text-[11.5px] tabular-nums font-bold text-slate-950 border-r border-slate-100 truncate"
-                              >
-                                {obs.currAvgPrice ? formatNumber(obs.currAvgPrice, 0) : '—'}
-                              </td>
-                              <td
-                                className={`py-2 px-1.5 text-right font-mono text-[11.5px] tabular-nums border-r border-slate-100 truncate ${rhColor(
-                                  obs.priceRelative
-                                )}`}
-                              >
-                                {obs.priceRelative ? formatIndex(obs.priceRelative, 3) : 'Kosong'}
-                              </td>
-                              <td className="py-1.5 px-1.5">
-                                <ObservationNotePopoverCell
-                                  obs={obs}
-                                  isFlagged={isFlagged}
-                                  isPriceEdited={isPriceEdited}
-                                  onToggleFlag={() =>
-                                    onUpdateObservationAnnotation?.(
-                                      targetRegion,
-                                      frequency,
-                                      obs.id,
-                                      { perluPerbaikan: !isFlagged }
-                                    )
-                                  }
-                                  onCommitNote={(nextNote) =>
-                                    onUpdateObservationAnnotation?.(
-                                      targetRegion,
-                                      frequency,
-                                      obs.id,
-                                      { catatan: nextNote }
-                                    )
-                                  }
-                                  onResetPrice={
-                                    onResetObservationPrice
-                                      ? () =>
-                                          onResetObservationPrice(
-                                            targetRegion,
-                                            frequency,
-                                            obs.id
-                                          )
-                                      : undefined
-                                  }
-                                />
-                              </td>
-                            </tr>
-                          );
-                        })
-                      )}
-                    </tbody>
-                  </table>
-                </div>
 
                 {/* Pagination Footer */}
                 <div className="px-4 py-2.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
@@ -1961,7 +1543,6 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                   </div>
                 </div>
               </>
-            )}
           </section>
         </>
       )}
