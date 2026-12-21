@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -24,7 +24,6 @@ import { BULAN_OPTIONS } from '../data/regions';
 import {
   buildAngkaSementaraIndex,
   type CommodityCatalogItem,
-  parseAngkaSementaraFile,
 } from '../utils/angkaSementaraParser';
 import {
   clearAngkaSementaraDataset,
@@ -49,8 +48,6 @@ type FlagFilter = 'ALL' | '0' | '1' | '2' | '3';
 type CrossSortKey = 'INF_MOM' | 'ANDIL_MOM' | 'IHK' | 'INF_YTD' | 'INF_YOY' | 'KODE_KOTA' | 'NAMA_KOTA';
 type KalbarSortKey = 'INF_MOM' | 'ANDIL_MOM' | 'IHK' | 'INF_YTD' | 'INF_YOY' | 'KODE' | 'NAMA' | 'RANK_NASIONAL';
 
-const SAMPLE_NATIONAL_URL = '/assets/aistudio/Angka_Sementara_26_Oktober__2026_new_a98b1d8c.csv';
-const SAMPLE_KALBAR_URL = '/assets/aistudio/Angka_Sementara_26_Oktober__2026_new_5558fa55.csv';
 const PAGE_SIZE = 50;
 
 function formatBulanTahun(bulan: number | null, tahun: number | null): string {
@@ -91,16 +88,20 @@ function renderKalbarFlagDot(kalbarFlag: KalbarFlagType) {
   );
 }
 
-export const AngkaSementaraRankingView: React.FC = () => {
+interface AngkaSementaraRankingViewProps {
+  onOpenPusatUpload?: () => void;
+}
+
+export const AngkaSementaraRankingView: React.FC<AngkaSementaraRankingViewProps> = ({
+  onOpenPusatUpload,
+}) => {
   const [dataset, setDataset] = useState<AngkaSementaraDataset | null>(null);
   const [isRestoring, setIsRestoring] = useState<boolean>(true);
-  const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<'synced' | 'syncing' | 'local' | 'error'>(
     isSupabaseConfigured ? 'syncing' : 'local'
   );
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
-  const [isDragging, setIsDragging] = useState<boolean>(false);
 
   const [activeSubTab, setActiveSubTab] = useState<RankingSubTab>('KALBAR_DETECTION');
 
@@ -131,8 +132,6 @@ export const AngkaSementaraRankingView: React.FC = () => {
     initialDir: 'desc',
     ascByDefaultKeys: ['KODE', 'NAMA', 'RANK_NASIONAL'],
   });
-
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const syncFromSupabase = useCallback(async (localCached: AngkaSementaraDataset | null) => {
     if (!isSupabaseConfigured) {
@@ -455,59 +454,6 @@ export const AngkaSementaraRankingView: React.FC = () => {
     kalbarSort.sortDir,
   ]);
 
-  const pushDatasetToSupabase = async (parsed: AngkaSementaraDataset) => {
-    if (!isSupabaseConfigured) {
-      setSyncStatus('local');
-      return;
-    }
-    setSyncStatus('syncing');
-    setSyncMessage('Mengunggah ke Supabase...');
-    try {
-      const res = await saveAngkaSementaraToSupabase(parsed);
-      setSyncStatus('synced');
-      setSyncMessage(`Tersimpan (${new Intl.NumberFormat('id-ID').format(res.rowCount)} baris)`);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Gagal menyinkronkan file ke Supabase.';
-      setSyncStatus('error');
-      setSyncMessage(msg);
-      setErrorMsg(`File dimuat secara lokal, tetapi sinkronisasi ke Supabase gagal: ${msg}`);
-    }
-  };
-
-  const handleFileUpload = async (file: File) => {
-    setErrorMsg(null);
-    setIsLoading(true);
-    try {
-      const parsed = await parseAngkaSementaraFile(file, file.name);
-      setDataset(parsed);
-      await saveAngkaSementaraDataset(parsed);
-      setPage(1);
-      await pushDatasetToSupabase(parsed);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal membaca file Angka Sementara.');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleLoadSample = async (url: string, labelFileName: string) => {
-    setErrorMsg(null);
-    setIsLoading(true);
-    try {
-      const resp = await fetch(url);
-      if (!resp.ok) throw new Error(`Gagal memuat file contoh (${resp.status}).`);
-      const text = await resp.text();
-      const parsed = await parseAngkaSementaraFile(text, labelFileName);
-      setDataset(parsed);
-      await saveAngkaSementaraDataset(parsed);
-      setPage(1);
-      await pushDatasetToSupabase(parsed);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal memuat contoh Angka Sementara.');
-    } finally {
-      setIsLoading(false);
-    }
-  };
 
   const handleClearDataset = async () => {
     setDataset(null);
@@ -589,20 +535,6 @@ export const AngkaSementaraRankingView: React.FC = () => {
     );
   };
 
-  const fileInputElement = (
-    <input
-      ref={fileInputRef}
-      type="file"
-      accept=".csv,.tsv,.txt,.xlsx,.xls"
-      className="hidden"
-      onChange={(e) => {
-        const f = e.target.files?.[0];
-        if (f) void handleFileUpload(f);
-        e.target.value = '';
-      }}
-    />
-  );
-
   if (isRestoring) {
     return (
       <div className="rounded-lg border border-slate-200 bg-white p-8 flex items-center justify-center gap-2 text-xs text-slate-500">
@@ -616,12 +548,10 @@ export const AngkaSementaraRankingView: React.FC = () => {
   if (!dataset || !index) {
     return (
       <div className="space-y-4">
-        {fileInputElement}
-
         <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
           <CompactToolbar
             title="Ranking INF(MoM) Angka Sementara"
-            tooltip="Unggah file Angka Sementara (.csv/.xlsx) dengan kolom Tahun, Bulan, Kd.Kota, Nama Kota, Kode, Nama, Flag, IHK, INF(MOM), INF(YTD), INF(YOY), ANDIL(MOM). Sistem mendeteksi otomatis posisi Provinsi Kalbar (61) dan 5 Kab/Kota."
+            tooltip="Peringkat inflasi antar-provinsi dan kab/kota nasional berdasarkan file Angka Sementara yang diunggah melalui menu Pusat Upload."
             rightSlot={
               <span
                 title={syncMessage ?? undefined}
@@ -649,53 +579,24 @@ export const AngkaSementaraRankingView: React.FC = () => {
                 </span>
               </span>
             }
-            primaryAction={{
-              label: isLoading ? 'Memuat...' : 'Pilih File (.csv/.xlsx)',
-              icon: <FileSpreadsheet className="h-3.5 w-3.5" />,
-              disabled: isLoading,
-              onClick: () => fileInputRef.current?.click(),
-            }}
-            secondaryActions={[
-              {
-                id: 'sample-nat',
-                label: 'Muat Contoh Nasional (188 Wil)',
-                icon: <Trophy className="h-3.5 w-3.5 text-sky-700" />,
-                disabled: isLoading,
-                onClick: () =>
-                  void handleLoadSample(
-                    SAMPLE_NATIONAL_URL,
-                    'Angka_Sementara_26_Oktober_2026_Nasional.csv'
-                  ),
-              },
-              {
-                id: 'sample-kalbar',
-                label: 'Muat Contoh Template Kalbar',
-                icon: <Flag className="h-3.5 w-3.5 text-amber-700" />,
-                disabled: isLoading,
-                onClick: () =>
-                  void handleLoadSample(
-                    SAMPLE_KALBAR_URL,
-                    'Angka_Sementara_26_Oktober_2026_Kalbar.csv'
-                  ),
-              },
-              ...(isSupabaseConfigured
+            secondaryActions={
+              isSupabaseConfigured
                 ? [
                     {
                       id: 'reload-db',
                       label: 'Muat Ulang dari Supabase',
                       icon: <RefreshCw className="h-3.5 w-3.5 text-slate-600" />,
-                      disabled: syncStatus === 'syncing' || isLoading,
+                      disabled: syncStatus === 'syncing',
                       onClick: () => void syncFromSupabase(dataset),
-                      dividerBefore: true,
                     },
                   ]
-                : []),
-            ]}
+                : undefined
+            }
           />
 
-          <div className="p-6">
+          <div className="p-10 text-center space-y-3">
             {errorMsg && (
-              <div className="mb-4 rounded-md border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-medium text-rose-800 flex items-center justify-between gap-2">
+              <div className="mb-4 rounded-md border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-medium text-rose-800 flex items-center justify-between gap-2 text-left">
                 <span>{errorMsg}</span>
                 <button type="button" onClick={() => setErrorMsg(null)}>
                   <X className="h-3.5 w-3.5" />
@@ -703,33 +604,26 @@ export const AngkaSementaraRankingView: React.FC = () => {
               </div>
             )}
 
-            <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setIsDragging(true);
-              }}
-              onDragLeave={() => setIsDragging(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setIsDragging(false);
-                const f = e.dataTransfer.files?.[0];
-                if (f) void handleFileUpload(f);
-              }}
-              onClick={() => !isLoading && fileInputRef.current?.click()}
-              className={`cursor-pointer rounded-lg border-2 border-dashed p-10 text-center transition-colors ${
-                isDragging
-                  ? 'border-sky-600 bg-sky-50'
-                  : 'border-slate-300 bg-slate-50/60 hover:border-slate-400'
-              }`}
-            >
-              <UploadCloud className="mx-auto h-8 w-8 text-slate-400" />
-              <p className="mt-2.5 text-sm font-bold text-slate-900">
-                {isLoading ? 'Memproses file Angka Sementara...' : 'Seret & lepas file Angka Sementara di sini'}
+            <Trophy className="mx-auto h-8 w-8 text-slate-400" />
+            <div className="space-y-1">
+              <p className="text-sm font-bold text-slate-900">
+                Belum Ada Data Angka Sementara
               </p>
-              <p className="mt-1 text-xs text-slate-500">
-                Format standar BPS: Tahun, Bulan, Kd.Kota, Nama Kota, Kode, Nama, Flag, IHK, INF(MOM), ANDIL(MOM)
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                Unggah file Angka Sementara BPS Pusat (.csv/.xlsx) melalui menu{' '}
+                <strong>Pusat Upload → Angka Sementara (Ranking)</strong>.
               </p>
             </div>
+            {onOpenPusatUpload && (
+              <button
+                type="button"
+                onClick={onOpenPusatUpload}
+                className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+              >
+                <UploadCloud className="h-3.5 w-3.5" />
+                <span>Buka Pusat Upload</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -740,7 +634,6 @@ export const AngkaSementaraRankingView: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      {fileInputElement}
 
       {/* Top Toolbar Card */}
       <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
@@ -796,42 +689,23 @@ export const AngkaSementaraRankingView: React.FC = () => {
             </span>
           }
           primaryAction={{
-            label: isLoading ? 'Memuat...' : 'Upload File Baru',
-            icon: <UploadCloud className="h-3.5 w-3.5" />,
-            disabled: isLoading || syncStatus === 'syncing',
-            onClick: () => fileInputRef.current?.click(),
+            label: 'Export Excel (.xlsx)',
+            icon: <Download className="h-3.5 w-3.5" />,
+            disabled: !activeCatalogItem,
+            onClick: handleExport,
           }}
           secondaryActions={[
-            {
-              id: 'export-xlsx',
-              label: 'Export Excel (.xlsx)',
-              icon: <Download className="h-3.5 w-3.5 text-emerald-700" />,
-              disabled: !activeCatalogItem,
-              onClick: handleExport,
-            },
             ...(isSupabaseConfigured
               ? [
                   {
                     id: 'reload-db',
                     label: 'Muat Ulang dari Supabase',
                     icon: <RefreshCw className="h-3.5 w-3.5 text-slate-600" />,
-                    disabled: syncStatus === 'syncing' || isLoading,
+                    disabled: syncStatus === 'syncing',
                     onClick: () => void syncFromSupabase(dataset),
                   },
                 ]
               : []),
-            {
-              id: 'sample-nat',
-              label: 'Muat Contoh Nasional (188 Wil)',
-              icon: <Trophy className="h-3.5 w-3.5 text-sky-700" />,
-              disabled: isLoading,
-              onClick: () =>
-                void handleLoadSample(
-                  SAMPLE_NATIONAL_URL,
-                  'Angka_Sementara_26_Oktober_2026_Nasional.csv'
-                ),
-              dividerBefore: true,
-            },
             {
               id: 'clear-ds',
               label: 'Hapus Dataset',
@@ -839,7 +713,7 @@ export const AngkaSementaraRankingView: React.FC = () => {
               tone: 'danger',
               disabled: syncStatus === 'syncing',
               onClick: () => void handleClearDataset(),
-              dividerBefore: true,
+              dividerBefore: isSupabaseConfigured,
             },
           ]}
         />

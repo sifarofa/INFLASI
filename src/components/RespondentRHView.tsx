@@ -8,13 +8,12 @@ import {
   Download,
   Eye,
   EyeOff,
-  FileSpreadsheet,
   Flag,
   Layers,
   Loader2,
   MessageSquare,
   RotateCcw,
-  Upload,
+  UploadCloud,
 } from 'lucide-react';
 import type {
   AdminRole,
@@ -28,13 +27,10 @@ import type {
 import { formatPeriodLabel, getRegionInfo } from '../data/regions';
 import {
   parseFlexibleNumber,
-  parseRespondentObservations,
-  readSpreadsheetRows,
   summarizeRespondentRH,
 } from '../utils/excelParser';
 import {
   exportRespondentAnalysisWorkbook,
-  exportRespondentTemplateWorkbook,
 } from '../utils/excelExporter';
 import { formatIndex, formatNumber } from '../utils/formatters';
 import { formatShortMonthYear } from '../utils/qualityAverageCalculator';
@@ -95,6 +91,7 @@ interface RespondentRHViewProps {
     endPeriod: PeriodSelection;
     frequencies: RespondentFrequency[];
   }) => Promise<RespondentRHDataset[]>;
+  onOpenPusatUpload?: () => void;
 }
 
 const ObservationNoteInput: React.FC<{
@@ -389,6 +386,7 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
   availableRespondentPeriods = [],
   onSelectPeriod,
   onLoadDatasetsForRange,
+  onOpenPusatUpload,
 }) => {
   const isProvinsi = userRole === 'PROVINSI';
   const targetRegion: KabKotaCode = isProvinsi
@@ -416,10 +414,7 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [applySuccessMsg, setApplySuccessMsg] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isSyncingToLK, setIsSyncingToLK] = useState<boolean>(false);
-  const [autoFillEmptyRh100, setAutoFillEmptyRh100] = useState<boolean>(true);
-  const [autoSyncPrevMonth, setAutoSyncPrevMonth] = useState<boolean>(true);
   const [isQualityExportOpen, setIsQualityExportOpen] = useState<boolean>(false);
 
   useEffect(() => {
@@ -435,67 +430,6 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
   const datasetKey = `${targetRegion}_${frequency}`;
   const currentDataset = datasets[datasetKey];
 
-  const handleParseFile = async (fileOrText: File | string, fileName: string) => {
-    if (!isProvinsi) return;
-    setErrorMsg(null);
-    setApplySuccessMsg(null);
-    setIsLoading(true);
-    try {
-      const rawRows = await readSpreadsheetRows(fileOrText, fileName);
-      const parsed = parseRespondentObservations(rawRows, frequency, targetRegion);
-      const observations = autoFillEmptyRh100
-        ? parsed.map((o) => (o.priceRelative === null ? { ...o, priceRelative: 100 } : o))
-        : parsed;
-      const commoditySummaries = summarizeRespondentRH(observations, frequency);
-
-      const syncRes = await onSetDataset(
-        frequency,
-        {
-          regionCode: targetRegion,
-          period,
-          frequency,
-          fileName,
-          loadedAt: new Date().toISOString(),
-          observations,
-          commoditySummaries,
-        },
-        { syncPrevMonth: autoSyncPrevMonth }
-      );
-
-      const prevRes = syncRes.prevPeriodResult;
-      const prevSummary = prevRes
-        ? ` Data harga bulan lalu otomatis ${
-            prevRes.status === 'CREATED'
-              ? 'dimasukkan'
-              : prevRes.status === 'UPDATED_AUTO'
-              ? 'diperbarui'
-              : 'dilengkapi'
-          } ke database ${formatPeriodLabel(prevRes.period)} (${prevRes.savedRows} observasi).`
-        : '';
-
-      if (syncRes.syncedToSupabase) {
-        setApplySuccessMsg(
-          `Data harga responden ${frequency} (${syncRes.savedRows} observasi) berhasil disimpan ke Supabase (${formatPeriodLabel(period)}).${prevSummary}`
-        );
-      } else if (syncRes.error) {
-        setErrorMsg(`Tersimpan lokal, gagal sinkron ke Supabase: ${syncRes.error}`);
-      } else {
-        setApplySuccessMsg(
-          `Data harga responden ${frequency} (${syncRes.savedRows} observasi) tersimpan lokal (${formatPeriodLabel(period)}).${prevSummary}`
-        );
-      }
-
-      setCommodityFilter('ALL');
-      setMarketTypeFilter('ALL');
-      setMovementFilter('ALL');
-      setCurrentPage(1);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal memproses file responden.');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
   const handleReplaceMissingWith100 = async () => {
     if (!isProvinsi || !currentDataset) return;
     const updatedObs = currentDataset.observations.map((o) =>
@@ -508,21 +442,6 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
       commoditySummaries: updatedSummaries,
     });
     if (movementFilter === 'MISSING') setMovementFilter('ALL');
-  };
-
-  const handleLoadSample = async () => {
-    if (!isProvinsi) return;
-    setErrorMsg(null);
-    setIsLoading(true);
-    try {
-      const res = await fetch(meta.sampleUrl);
-      if (!res.ok) throw new Error('Template CSV responden tidak ditemukan.');
-      const text = await res.text();
-      await handleParseFile(text, meta.sampleFileName);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal memuat template responden.');
-      setIsLoading(false);
-    }
   };
 
   const handleApplyToLK = async () => {
@@ -723,33 +642,15 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
         ),
     });
   }
-  if (isProvinsi) {
+  if (isProvinsi && currentDataset && stats.missing > 0) {
     topSecondaryActions.push({
-      id: 'download-template',
-      label: `Download Template (${frequency})`,
-      icon: <Download className="h-3.5 w-3.5 text-slate-600" />,
-      onClick: () => exportRespondentTemplateWorkbook(frequency),
+      id: 'replace-missing-100',
+      label: `Replace RH Kosong → 100 (${stats.missing})`,
+      description: 'Isi seluruh baris dengan RH kosong menjadi 100',
+      icon: <RotateCcw className="h-3.5 w-3.5 text-amber-600" />,
+      onClick: () => void handleReplaceMissingWith100(),
       dividerBefore: topSecondaryActions.length > 0,
     });
-    if (targetRegion === '6107') {
-      topSecondaryActions.push({
-        id: 'load-sample',
-        label: `Muat Contoh ${frequency} (6107)`,
-        icon: <FileSpreadsheet className="h-3.5 w-3.5 text-sky-700" />,
-        onClick: () => void handleLoadSample(),
-        disabled: isLoading,
-      });
-    }
-    if (currentDataset && stats.missing > 0) {
-      topSecondaryActions.push({
-        id: 'replace-missing-100',
-        label: `Replace RH Kosong → 100 (${stats.missing})`,
-        description: 'Isi seluruh baris dengan RH kosong menjadi 100',
-        icon: <RotateCcw className="h-3.5 w-3.5 text-amber-600" />,
-        onClick: () => void handleReplaceMissingWith100(),
-        dividerBefore: true,
-      });
-    }
   }
 
   return (
@@ -806,28 +707,7 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
               })}
             </div>
           }
-          rightSlot={
-            isProvinsi ? (
-              <label className="h-8 inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer whitespace-nowrap">
-                {isLoading ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-700" />
-                ) : (
-                  <Upload className="h-3.5 w-3.5 text-slate-600" />
-                )}
-                <span>Upload ({targetRegion})</span>
-                <input
-                  type="file"
-                  accept=".csv,.xlsx,.xls"
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) void handleParseFile(file, file.name);
-                    e.target.value = '';
-                  }}
-                />
-              </label>
-            ) : undefined
-          }
+          rightSlot={undefined}
           primaryAction={
             isProvinsi && currentDataset && onApplyCalculatedRhToLK
               ? {
@@ -846,62 +726,37 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
           secondaryActions={topSecondaryActions}
         />
 
-        {/* Compact Options & Available DB Periods Strip */}
-        {(isProvinsi || availableRespondentPeriods.length > 0) && (
-          <div className="px-4 py-2 bg-slate-50/70 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            {isProvinsi && (
-              <div className="flex flex-wrap items-center gap-4 text-slate-700">
-                <label className="inline-flex items-center gap-1.5 font-medium cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={autoSyncPrevMonth}
-                    onChange={(e) => setAutoSyncPrevMonth(e.target.checked)}
-                    className="rounded border-slate-300"
-                  />
-                  <span>Auto-simpan harga N-1 ke periode sebelumnya</span>
-                </label>
-                <label className="inline-flex items-center gap-1.5 font-medium cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={autoFillEmptyRh100}
-                    onChange={(e) => setAutoFillEmptyRh100(e.target.checked)}
-                    className="rounded border-slate-300"
-                  />
-                  <span>Auto RH kosong = 100</span>
-                </label>
-              </div>
-            )}
-
-            {availableRespondentPeriods.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1">
-                <span className="font-semibold text-slate-500 mr-1">
-                  DB ({availableRespondentPeriods.length} bln):
+        {/* Available DB Periods Strip */}
+        {availableRespondentPeriods.length > 0 && (
+          <div className="px-4 py-2 bg-slate-50/70 border-b border-slate-100 flex flex-wrap items-center justify-end gap-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="font-semibold text-slate-500 mr-1">
+                DB ({availableRespondentPeriods.length} bln):
+              </span>
+              {availableRespondentPeriods.slice(0, 12).map((p) => {
+                const isCurrent = p.year === period.year && p.month === period.month;
+                return (
+                  <button
+                    key={`rh-period-${p.year}-${p.month}`}
+                    type="button"
+                    onClick={() => onSelectPeriod?.(p)}
+                    disabled={!onSelectPeriod}
+                    className={`rounded px-1.5 py-0.5 font-mono text-[10.5px] font-semibold transition-colors ${
+                      isCurrent
+                        ? 'bg-slate-900 text-white'
+                        : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    {formatShortMonthYear(p)}
+                  </button>
+                );
+              })}
+              {availableRespondentPeriods.length > 12 && (
+                <span className="text-slate-500">
+                  +{availableRespondentPeriods.length - 12}
                 </span>
-                {availableRespondentPeriods.slice(0, 12).map((p) => {
-                  const isCurrent = p.year === period.year && p.month === period.month;
-                  return (
-                    <button
-                      key={`rh-period-${p.year}-${p.month}`}
-                      type="button"
-                      onClick={() => onSelectPeriod?.(p)}
-                      disabled={!onSelectPeriod}
-                      className={`rounded px-1.5 py-0.5 font-mono text-[10.5px] font-semibold transition-colors ${
-                        isCurrent
-                          ? 'bg-slate-900 text-white'
-                          : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-                      }`}
-                    >
-                      {formatShortMonthYear(p)}
-                    </button>
-                  );
-                })}
-                {availableRespondentPeriods.length > 12 && (
-                  <span className="text-slate-500">
-                    +{availableRespondentPeriods.length - 12}
-                  </span>
-                )}
-              </div>
-            )}
+              )}
+            </div>
           </div>
         )}
 
@@ -927,9 +782,19 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
           </h3>
           <p className="mt-1 text-xs text-slate-500 max-w-md mx-auto">
             {isProvinsi
-              ? `Unggah file Tabel Harga per Responden (.csv/.xlsx) melalui tombol Upload di atas.`
+              ? 'Unggah file Tabel Harga per Responden (.csv/.xlsx) melalui menu Pusat Upload.'
               : `Data harga per responden ${frequency} belum diunggah oleh Admin Provinsi.`}
           </p>
+          {isProvinsi && onOpenPusatUpload && (
+            <button
+              type="button"
+              onClick={onOpenPusatUpload}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+            >
+              <UploadCloud className="h-3.5 w-3.5" />
+              <span>Buka Pusat Upload</span>
+            </button>
+          )}
         </section>
       ) : (
         <>

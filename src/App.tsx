@@ -25,7 +25,7 @@ import { exportAllRegionsWorkbook, exportSingleRegionWorkbook } from './utils/ex
 import { LoginLandingView } from './components/LoginLandingView';
 import { DashboardView } from './components/DashboardView';
 import { LembarKerjaView } from './components/LembarKerjaView';
-import { PusatUploadView } from './components/PusatUploadView';
+import { PusatUploadView, type PusatUploadSection } from './components/PusatUploadView';
 import { RespondentRHView } from './components/RespondentRHView';
 import { AngkaSementaraRankingView } from './components/AngkaSementaraRankingView';
 import { RilisPaparanView } from './components/rilis/RilisPaparanView';
@@ -64,6 +64,7 @@ export default function App() {
     return null;
   });
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
+  const [uploadSection, setUploadSection] = useState<PusatUploadSection>('lk');
   const [selectedRegion, setSelectedRegion] = useState<RegionCode>('6100');
   const [lastKabKota, setLastKabKota] = useState<KabKotaCode>('6107');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -188,6 +189,12 @@ export default function App() {
     }
     setActiveTab(tabId);
     setMobileMenuOpen(false);
+  };
+
+  const openPusatUpload = (targetSection: PusatUploadSection) => {
+    if (!isProvinsi) return;
+    setUploadSection(targetSection);
+    handleSelectTab('update');
   };
 
   const topbarRegionOptions = isKabKotaScopedTab
@@ -693,6 +700,7 @@ export default function App() {
             respondentDatasets={respondentDatasets}
             userRole={session.role}
             connectionStatus={connectionStatus}
+            initialSection={uploadSection}
             onSelectRegion={handleSelectRegion}
             onApplyMonthlyUpload={applyMonthlyUpload}
             onRolloverPrevMonth={rolloverPrevMonthNK}
@@ -720,6 +728,7 @@ export default function App() {
             availableRespondentPeriods={availableRespondentPeriods}
             onSelectPeriod={setPeriod}
             onLoadDatasetsForRange={loadRespondentDatasetsForRange}
+            onOpenPusatUpload={isProvinsi ? () => openPusatUpload('responden') : undefined}
             onApplyCalculatedRhToLK={
               isProvinsi
                 ? (regionCode, rhUpdates, sourceLabel) =>
@@ -741,9 +750,16 @@ export default function App() {
           />
         )}
 
-        {safeTab === 'ranking' && isProvinsi && <AngkaSementaraRankingView />}
+        {safeTab === 'ranking' && isProvinsi && (
+          <AngkaSementaraRankingView onOpenPusatUpload={() => openPusatUpload('ranking')} />
+        )}
 
-        {safeTab === 'rilis' && <RilisPaparanView connectionStatus={connectionStatus} />}
+        {safeTab === 'rilis' && (
+          <RilisPaparanView
+            connectionStatus={connectionStatus}
+            onOpenPusatUpload={isProvinsi ? () => openPusatUpload('rilis') : undefined}
+          />
+        )}
       </main>
       </div>
     </div>

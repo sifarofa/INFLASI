@@ -1,35 +1,28 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
-  Database,
   FileSpreadsheet,
   Globe2,
   Loader2,
   Presentation,
   Sliders,
+  UploadCloud,
 } from 'lucide-react';
 import type {
   GlobalRilisFilter,
-  ParsedSheetPreview,
   RilisDatabaseState,
   RilisIndicator,
   RilisSubTab,
-  RilisUploadLogItem,
-  RilisUploadMode,
 } from '../../types/rilisInflasi';
 import { BULAN_OPTIONS } from '../../data/regions';
 import { isSupabaseConfigured, type SupabaseConnectionStatus } from '../../lib/supabase';
 import {
   formatShortBulanTahun,
-  inspectRilisFiles,
   isKalbarOrNasionalBenchmark,
   KALBAR_PROVINCE_CODE,
-  mergeRilisRecords,
-  parseSheetsWithMapping,
 } from '../../utils/rilisInflasiParser';
 import {
   clearRilisDatabaseInIndexedDB,
-  clearRilisDatabaseInSupabase,
   createEmptyRilisDatabaseState,
   fetchRilisDatabaseFromSupabase,
   loadRilisDatabaseFromIndexedDB,
@@ -40,7 +33,6 @@ import {
   getAvailablePeriods,
   getKalbarRegionsInDatabase,
 } from '../../utils/rilisInflasiAnalytics';
-import { KelolaDataModal } from './KelolaDataModal';
 import { BrsTabView } from './BrsTabView';
 import { LintasWilayahTabView } from './LintasWilayahTabView';
 import { PaparanKalbarTabView } from './PaparanKalbarTabView';
@@ -53,11 +45,8 @@ import { RilisAppearanceModal } from './RilisAppearanceModal';
 
 interface RilisPaparanViewProps {
   connectionStatus: SupabaseConnectionStatus;
+  onOpenPusatUpload?: () => void;
 }
-
-const SAMPLE_BPS_PUSAT_URL = '/assets/aistudio/Angka_Sementara_26_Oktober__2026_new_a98b1d8c.csv';
-const SAMPLE_LK_GABUNGAN_URL = '/assets/aistudio/LK_Gabungan_6100_472a956f.csv';
-const SAMPLE_LK_BULANAN_URL = '/assets/aistudio/LK_Bulanan_6100_f97d476f.csv';
 
 const DEFAULT_KALBAR_REGIONS = [
   { kodeKota: KALBAR_PROVINCE_CODE, namaKota: 'PROV KALIMANTAN BARAT' },
@@ -69,7 +58,7 @@ const DEFAULT_KALBAR_REGIONS = [
 ];
 
 const RilisPaparanViewInner: React.FC<RilisPaparanViewProps> = ({
-  connectionStatus,
+  onOpenPusatUpload,
 }) => {
   const scopeRef = useRef<HTMLDivElement | null>(null);
   const { config, uiFontCss, numFontCss, openCustomizer } = useRilisAppearance();
@@ -80,8 +69,6 @@ const RilisPaparanViewInner: React.FC<RilisPaparanViewProps> = ({
   }, [config, uiFontCss, numFontCss]);
   const [isRestoring, setIsRestoring] = useState<boolean>(true);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
-  const [syncError, setSyncError] = useState<string | null>(null);
-  const [kelolaOpen, setKelolaOpen] = useState<boolean>(false);
 
   const [subTab, setSubTab] = useState<RilisSubTab>('brs');
   const [filter, setFilter] = useState<GlobalRilisFilter>({
@@ -129,7 +116,6 @@ const RilisPaparanViewInner: React.FC<RilisPaparanViewProps> = ({
 
       if (isSupabaseConfigured) {
         setIsSyncing(true);
-        setSyncError(null);
         try {
           const remote = await fetchRilisDatabaseFromSupabase();
           if (!active) return;
@@ -176,12 +162,8 @@ const RilisPaparanViewInner: React.FC<RilisPaparanViewProps> = ({
           } else if (effectiveLocal && effectiveLocal.records.length > 0) {
             await saveRilisDatabaseToSupabase(effectiveLocal);
           }
-        } catch (err) {
-          if (active) {
-            setSyncError(
-              err instanceof Error ? err.message : 'Gagal menyinkronkan database Rilis.'
-            );
-          }
+        } catch {
+          // Keep cached IndexedDB snapshot on transient sync errors
         } finally {
           if (active) setIsSyncing(false);
         }
@@ -199,15 +181,10 @@ const RilisPaparanViewInner: React.FC<RilisPaparanViewProps> = ({
 
     if (isSupabaseConfigured) {
       setIsSyncing(true);
-      setSyncError(null);
       try {
         await saveRilisDatabaseToSupabase(nextState);
-      } catch (err) {
-        setSyncError(
-          err instanceof Error
-            ? err.message
-            : 'Gagal menyimpan snapshot ke Supabase (tersimpan di IndexedDB lokal).'
-        );
+      } catch {
+        // Data remains saved in IndexedDB locally
       } finally {
         setIsSyncing(false);
       }
@@ -261,158 +238,6 @@ const RilisPaparanViewInner: React.FC<RilisPaparanViewProps> = ({
     return `Data s.d. ${formatShortBulanTahun(newest.tahun, newest.bulan)}`;
   }, [availablePeriods]);
 
-  const commitImportedRecords = useCallback(
-    async (
-      incoming: ReturnType<typeof parseSheetsWithMapping>,
-      mode: RilisUploadMode,
-      fileNames: string[]
-    ) => {
-      if (incoming.length === 0) {
-        throw new Error(
-          'Tidak ditemukan baris data Provinsi Kalimantan Barat (6100) atau Kab/Kota Kalbar (61xx) pada file tersebut.'
-        );
-      }
-
-      const { merged, insertedCount, overwrittenCount, periodsCovered } = mergeRilisRecords(
-        dbState.records,
-        incoming
-      );
-
-      const logItem: RilisUploadLogItem = {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        uploadedAt: new Date().toISOString(),
-        mode,
-        fileNames,
-        totalRowsImported: incoming.length,
-        insertedCount,
-        overwrittenCount,
-        periodsCovered,
-      };
-
-      const nextState: RilisDatabaseState = {
-        ...dbState,
-        updatedAt: new Date().toISOString(),
-        records: merged,
-        uploadLogs: [logItem, ...dbState.uploadLogs].slice(0, 30),
-      };
-
-      await persistState(nextState);
-
-      const latestPeriod = periodsCovered[periodsCovered.length - 1];
-      if (latestPeriod) {
-        const [y, m] = latestPeriod.split('-').map(Number);
-        if (y && m) {
-          setFilter((prev) => ({ ...prev, tahun: y, bulan: m }));
-        }
-      }
-
-      return {
-        totalRows: incoming.length,
-        insertedCount,
-        overwrittenCount,
-        mode,
-        periodsCovered,
-      };
-    },
-    [dbState, persistState]
-  );
-
-  const handleImportWithMode = async (
-    previews: ParsedSheetPreview[],
-    mode: RilisUploadMode
-  ) => {
-    const incoming = parseSheetsWithMapping(previews);
-    const uniqueFiles = Array.from(new Set(previews.map((p) => p.fileName)));
-    return commitImportedRecords(incoming, mode, uniqueFiles);
-  };
-
-  const handleLoadSampleDataset = async (kind: 'ALL_SAMPLES' | 'BPS_PUSAT_OKT2026') => {
-    const items: Array<{ text: string; fileName: string }> = [];
-
-    if (kind === 'BPS_PUSAT_OKT2026' || kind === 'ALL_SAMPLES') {
-      const resPusat = await fetch(SAMPLE_BPS_PUSAT_URL);
-      if (!resPusat.ok) throw new Error('Gagal mengunduh berkas sampel BPS Pusat Okt 2026.');
-      items.push({
-        text: await resPusat.text(),
-        fileName: 'Angka_Sementara_BPS_Pusat_Okt_2026.csv',
-      });
-    }
-
-    if (kind === 'ALL_SAMPLES') {
-      const [resGab, resBul] = await Promise.all([
-        fetch(SAMPLE_LK_GABUNGAN_URL),
-        fetch(SAMPLE_LK_BULANAN_URL),
-      ]);
-      if (resGab.ok) {
-        items.push({
-          text: await resGab.text(),
-          fileName: 'LK_Gabungan_6100.csv',
-        });
-      }
-      if (resBul.ok) {
-        items.push({
-          text: await resBul.text(),
-          fileName: 'LK_Bulanan_6100.csv',
-        });
-      }
-    }
-
-    const previews = await inspectRilisFiles(items);
-    const incoming = parseSheetsWithMapping(previews);
-    await commitImportedRecords(
-      incoming,
-      kind === 'BPS_PUSAT_OKT2026' ? 'BULANAN' : 'BASELINE',
-      items.map((i) => i.fileName)
-    );
-  };
-
-  const handleDeletePeriod = async (tahun: number, bulan: number) => {
-    const remaining = dbState.records.filter(
-      (r) => !(r.tahun === tahun && r.bulan === bulan)
-    );
-    const nextState: RilisDatabaseState = {
-      ...dbState,
-      updatedAt: new Date().toISOString(),
-      records: remaining,
-    };
-    await persistState(nextState);
-    const nextPeriods = getAvailablePeriods(remaining);
-    if (nextPeriods[0]) {
-      setFilter((prev) => ({
-        ...prev,
-        tahun: nextPeriods[0].tahun,
-        bulan: nextPeriods[0].bulan,
-      }));
-    }
-  };
-
-  const handleRestoreBackupJson = async (restored: RilisDatabaseState) => {
-    await persistState(restored);
-    const periods = getAvailablePeriods(restored.records);
-    if (periods[0]) {
-      setFilter((prev) => ({
-        ...prev,
-        tahun: periods[0].tahun,
-        bulan: periods[0].bulan,
-      }));
-    }
-  };
-
-  const handleClearDatabase = async () => {
-    const empty = createEmptyRilisDatabaseState();
-    setDbState(empty);
-    await clearRilisDatabaseInIndexedDB();
-    if (isSupabaseConfigured) {
-      setIsSyncing(true);
-      try {
-        await clearRilisDatabaseInSupabase();
-      } catch (err) {
-        setSyncError(err instanceof Error ? err.message : 'Gagal membersihkan Supabase.');
-      } finally {
-        setIsSyncing(false);
-      }
-    }
-  };
 
   const handleSaveLockedSbhCodes = async (codes: string[]) => {
     const nextState: RilisDatabaseState = {
@@ -494,15 +319,6 @@ const RilisPaparanViewInner: React.FC<RilisPaparanViewProps> = ({
           >
             <Sliders className="h-3.5 w-3.5 text-slate-600" />
             <span>Tampilan &amp; Font</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setKelolaOpen(true)}
-            className="h-8 inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-          >
-            <Database className="h-3.5 w-3.5 text-slate-600" />
-            <span>Kelola Database</span>
           </button>
         </div>
       </div>
@@ -634,20 +450,22 @@ const RilisPaparanViewInner: React.FC<RilisPaparanViewProps> = ({
                 Belum Ada Data Rilis Inflasi
               </h2>
               <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
-                Unggah file <strong>LK Gabungan</strong> atau <strong>Rilis Bulanan BPS</strong> melalui tombol{' '}
-                <strong>Kelola Database</strong> di pojok kanan atas untuk mulai bekerja.
+                Unggah file <strong>LK Gabungan</strong> atau <strong>Rilis Bulanan BPS</strong> melalui menu{' '}
+                <strong>Pusat Upload → LK BRS / Rilis &amp; Paparan</strong> untuk mulai bekerja.
               </p>
             </div>
-            <div>
-              <button
-                type="button"
-                onClick={() => setKelolaOpen(true)}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 transition-colors"
-              >
-                <Database className="h-3.5 w-3.5 text-slate-600" />
-                <span>Buka Kelola Database</span>
-              </button>
-            </div>
+            {onOpenPusatUpload && (
+              <div>
+                <button
+                  type="button"
+                  onClick={onOpenPusatUpload}
+                  className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 transition-colors"
+                >
+                  <UploadCloud className="h-3.5 w-3.5" />
+                  <span>Buka Pusat Upload</span>
+                </button>
+              </div>
+            )}
           </div>
         ) : !hasDataForActivePeriod && subTab !== 'paparan' ? (
           <div className="rounded-xl border border-slate-200 bg-white p-10 text-center space-y-3">
@@ -656,7 +474,7 @@ const RilisPaparanViewInner: React.FC<RilisPaparanViewProps> = ({
               {effectiveFilter.tahun} belum tersedia di database
             </div>
             <p className="text-xs text-slate-500">
-              Pilih periode yang sudah tersedia di bawah ini atau unggah rilis bulan tersebut lewat Kelola Database.
+              Pilih periode yang sudah tersedia di bawah ini atau unggah rilis bulan tersebut lewat menu Pusat Upload.
             </p>
             {availablePeriods.length > 0 && (
               <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
@@ -694,21 +512,6 @@ const RilisPaparanViewInner: React.FC<RilisPaparanViewProps> = ({
           </>
         )}
       </div>
-
-      {/* Kelola Database Slide-Over Drawer */}
-      <KelolaDataModal
-        isOpen={kelolaOpen}
-        dbState={dbState}
-        connectionStatus={connectionStatus}
-        isSyncing={isSyncing}
-        syncError={syncError}
-        onClose={() => setKelolaOpen(false)}
-        onImportWithMode={handleImportWithMode}
-        onLoadSampleDataset={handleLoadSampleDataset}
-        onDeletePeriod={handleDeletePeriod}
-        onRestoreBackupJson={handleRestoreBackupJson}
-        onClearDatabase={handleClearDatabase}
-      />
 
       <RilisAppearanceModal />
     </div>

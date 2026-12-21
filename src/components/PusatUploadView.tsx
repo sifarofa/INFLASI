@@ -139,6 +139,7 @@ interface PusatUploadViewProps {
     };
   }>;
   onNavigateTab: (tab: 'lk' | 'responden' | 'rilis' | 'ranking', regionCode?: RegionCode) => void;
+  initialSection?: PusatUploadSection;
 }
 
 const SAMPLE_BPS_PUSAT_URL = '/assets/aistudio/Angka_Sementara_26_Oktober__2026_new_a98b1d8c.csv';
@@ -207,8 +208,13 @@ export const PusatUploadView: React.FC<PusatUploadViewProps> = ({
   onRolloverPrevMonth,
   onSetRespondentDataset,
   onNavigateTab,
+  initialSection = 'lk',
 }) => {
-  const [section, setSection] = useState<PusatUploadSection>('lk');
+  const [section, setSection] = useState<PusatUploadSection>(initialSection);
+
+  useEffect(() => {
+    setSection(initialSection);
+  }, [initialSection]);
   const kabKotaList = useMemo(() => REGIONS.filter((r) => !r.isAggregated), []);
   const targetMeta = getRegionInfo(selectedRegion);
 
