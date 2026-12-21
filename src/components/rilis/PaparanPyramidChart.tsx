@@ -829,7 +829,7 @@ export const PaparanPyramidChart: React.FC<PaparanPyramidChartProps> = ({
         <div className="border-t border-slate-200 overflow-x-auto max-h-[380px]">
           <table
             className={`${
-              config.columnFitMode === 'relaxed' ? 'min-w-full' : 'w-auto'
+              'min-w-full'
             } text-xs border-collapse`}
           >
             <thead className="bg-slate-50 text-slate-700 sticky top-0 z-10 border-b border-slate-200">

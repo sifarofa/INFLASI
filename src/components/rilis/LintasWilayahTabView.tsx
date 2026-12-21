@@ -1005,7 +1005,7 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
               <>
                 <table
                   className={`${
-                    config.columnFitMode === 'relaxed' ? 'w-full min-w-max' : 'w-auto'
+                    'min-w-full'
                   } border-collapse bg-white text-xs border border-slate-400`}
                 >
                   <thead className="sticky top-0 z-20">
@@ -1393,7 +1393,7 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
           <div className="overflow-x-auto max-h-[680px]">
             <table
               className={`${
-                config.columnFitMode === 'relaxed' ? 'min-w-full' : 'w-auto'
+                'min-w-full'
               } text-xs border-collapse`}
             >
               <thead className="sticky top-0 z-20">
@@ -1698,7 +1698,7 @@ export const LintasWilayahTabView: React.FC<LintasWilayahTabViewProps> = ({
           <div className="overflow-x-auto max-h-[640px]">
             <table
               className={`${
-                config.columnFitMode === 'relaxed' ? 'min-w-full' : 'w-auto'
+                'min-w-full'
               } text-xs border-collapse`}
             >
               <thead className="bg-slate-900 text-white sticky top-0 z-20">

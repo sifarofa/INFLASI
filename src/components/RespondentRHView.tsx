@@ -132,7 +132,7 @@ const ObservationNoteInput: React.FC<{
       aria-label="Catatan perbaikan responden"
       className={`w-full rounded border px-2 py-1.5 text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 ${
         highlighted
-          ? 'border-indigo-300 bg-white focus:border-indigo-600 focus:ring-indigo-500/30'
+          ? 'border-purple-400 bg-white focus:border-purple-700 focus:ring-purple-500/30'
           : 'border-slate-300 bg-white focus:border-slate-800 focus:ring-slate-500/20'
       }`}
     />
@@ -178,13 +178,13 @@ const ObservationNotePopoverCell: React.FC<{
         aria-label="Catatan responden"
         className={`relative inline-flex h-6 w-6 items-center justify-center rounded border text-xs transition-colors ${
           hasNote || open
-            ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
+            ? 'border-purple-400 bg-purple-100 text-purple-800'
             : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-800'
         }`}
       >
         <MessageSquare className="h-3 w-3" />
         {hasNote && (
-          <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-indigo-600" />
+          <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-purple-700" />
         )}
       </button>
 
@@ -195,7 +195,7 @@ const ObservationNotePopoverCell: React.FC<{
         aria-label="Tandai perlu perbaikan"
         className={`inline-flex h-6 w-6 items-center justify-center rounded border text-xs transition-colors ${
           isFlagged
-            ? 'border-indigo-500 bg-indigo-600 text-white'
+            ? 'border-purple-700 bg-purple-600 text-white shadow-xs'
             : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-800'
         }`}
       >
@@ -228,7 +228,7 @@ const ObservationNotePopoverCell: React.FC<{
               onClick={onToggleFlag}
               className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold transition-colors ${
                 isFlagged
-                  ? 'bg-indigo-600 text-white'
+                  ? 'bg-purple-600 text-white'
                   : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
               }`}
             >
@@ -243,7 +243,7 @@ const ObservationNotePopoverCell: React.FC<{
                   onResetPrice();
                   setOpen(false);
                 }}
-                className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100"
+                className="inline-flex items-center gap-1 rounded border border-purple-300 bg-purple-100 px-2 py-1 text-[11px] font-semibold text-purple-900 hover:bg-purple-200"
               >
                 <RotateCcw className="h-3 w-3" />
                 <span>Reset Harga</span>
@@ -313,11 +313,11 @@ const EditablePriceInput: React.FC<{
           e.currentTarget.blur();
         }
       }}
-      className={`w-full rounded border border-transparent hover:border-slate-300 px-[3px] py-1 font-sans text-[11.5px] tracking-[-0.025em] tabular-nums bg-transparent focus:border-indigo-500 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500 transition-colors ${
+      className={`w-full rounded border border-transparent hover:border-slate-300 px-[3px] py-1 font-sans text-[11.5px] tracking-[-0.025em] tabular-nums bg-transparent focus:border-purple-600 focus:bg-white focus:outline-none focus:ring-1 focus:ring-purple-600 transition-colors ${
         align === 'right' ? 'text-right' : 'text-center'
       } ${
         edited
-          ? 'font-extrabold text-indigo-900'
+          ? 'font-extrabold text-purple-950'
           : value
           ? 'font-semibold text-slate-900'
           : 'font-medium text-slate-400 focus:text-slate-900'
@@ -880,9 +880,9 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
               }`}
             >
               <span className="text-[11px] font-semibold text-slate-600 inline-flex items-center gap-1">
-                <span className="text-indigo-600">●</span> Perbaikan
+                <span className="text-purple-600">●</span> Perbaikan
               </span>
-              <span className="mt-0.5 text-lg font-mono font-extrabold text-indigo-700 block tabular-nums">
+              <span className="mt-0.5 text-lg font-mono font-extrabold text-purple-700 block tabular-nums">
                 {stats.flagged}
               </span>
             </button>
@@ -1172,33 +1172,39 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                         const isEven = rowIdx % 2 === 1;
 
                         const stickyBg = isHighlighted
-                          ? 'bg-indigo-50 group-hover:bg-indigo-100'
+                          ? 'bg-purple-100 group-hover:bg-purple-200'
                           : isEven
                           ? 'bg-slate-50 group-hover:bg-sky-50'
                           : 'bg-white group-hover:bg-sky-50';
 
                         const prevBg = isHighlighted
-                          ? 'bg-indigo-50 group-hover:bg-indigo-100'
+                          ? 'bg-purple-100 group-hover:bg-purple-200'
                           : isEven
                           ? 'bg-slate-100/70 group-hover:bg-sky-50'
                           : 'bg-slate-50/70 group-hover:bg-sky-50';
 
                         const cellBg = isHighlighted
-                          ? 'bg-indigo-50 group-hover:bg-indigo-100'
+                          ? 'bg-purple-100 group-hover:bg-purple-200'
                           : isEven
                           ? 'bg-slate-50 group-hover:bg-sky-50'
                           : 'bg-white group-hover:bg-sky-50';
+
+                        const rowBorderB = isHighlighted
+                          ? 'border-b-purple-300'
+                          : 'border-b-slate-200';
 
                         return (
                           <tr key={obs.id} className="group align-top transition-colors">
                             {/* Locked Column 1: Komoditas & Kualitas */}
                             <td
-                              className={`sticky left-0 z-10 w-[136px] min-w-[136px] max-w-[136px] sm:w-[162px] sm:min-w-[162px] sm:max-w-[162px] py-2 px-2 border-b border-r border-slate-200 ${stickyBg}`}
+                              className={`sticky left-0 z-10 w-[136px] min-w-[136px] max-w-[136px] sm:w-[162px] sm:min-w-[162px] sm:max-w-[162px] py-2 px-2 border-b ${rowBorderB} border-r border-slate-200 ${
+                                isHighlighted ? 'border-l-4 border-l-purple-600' : ''
+                              } ${stickyBg}`}
                             >
                               <div className="font-bold text-slate-950 whitespace-normal break-words leading-snug text-[11.5px] sm:text-[12px]">
                                 {isHighlighted && (
                                   <span
-                                    className="text-indigo-600 mr-1"
+                                    className="text-purple-700 mr-1"
                                     title={isPriceEdited ? 'Harga Diperbaiki' : 'Perlu Perbaikan'}
                                   >
                                     ●
@@ -1215,7 +1221,7 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                               <div className="font-mono text-[9.5px] font-medium text-slate-500 mt-0.5">
                                 {obs.kodeKualitas} · Bobot {formatNumber(obs.bobotKualitas, 2)}
                                 {isPriceEdited && (
-                                  <span className="ml-1 text-indigo-700 font-semibold">
+                                  <span className="ml-1 text-purple-800 font-bold">
                                     · Diedit
                                   </span>
                                 )}
@@ -1224,7 +1230,7 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
 
                             {/* Locked Column 2: Responden & Pasar */}
                             <td
-                              className={`sticky left-[136px] sm:left-[162px] z-10 w-[114px] min-w-[114px] max-w-[114px] sm:w-[128px] sm:min-w-[128px] sm:max-w-[128px] py-2 px-2 border-b border-r-2 border-slate-300 shadow-[3px_0_6px_-3px_rgba(15,23,42,0.12)] ${stickyBg}`}
+                              className={`sticky left-[136px] sm:left-[162px] z-10 w-[114px] min-w-[114px] max-w-[114px] sm:w-[128px] sm:min-w-[128px] sm:max-w-[128px] py-2 px-2 border-b ${rowBorderB} border-r-2 border-slate-300 shadow-[3px_0_6px_-3px_rgba(15,23,42,0.12)] ${stickyBg}`}
                             >
                               <div className="font-bold text-slate-950 whitespace-normal break-words leading-snug text-[11.5px] sm:text-[12px]">
                                 {obs.namaResponden}
@@ -1246,7 +1252,7 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                                   <td
                                     key={`${obs.id}-prev-${col}`}
                                     title={`Harga N-1 ${col}: ${val ? formatNumber(val, 0) : 'Kosong'}`}
-                                    className={`w-[66px] min-w-[66px] py-2 px-1 text-right font-sans text-[11.5px] tracking-[-0.025em] tabular-nums align-middle border-b border-slate-200 whitespace-nowrap ${prevBg} ${
+                                    className={`w-[66px] min-w-[66px] py-2 px-1 text-right font-sans text-[11.5px] tracking-[-0.025em] tabular-nums align-middle border-b ${rowBorderB} whitespace-nowrap ${prevBg} ${
                                       isLast ? 'border-r-2 border-r-slate-300' : 'border-r border-r-slate-200'
                                     } ${val ? 'font-semibold text-slate-800' : 'text-slate-400'}`}
                                   >
@@ -1267,8 +1273,8 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                                 <td
                                   key={`${obs.id}-curr-${col}`}
                                   title={`Klik untuk edit ${col}: ${val ? formatNumber(val, 0) : 'Kosong'}`}
-                                  className={`w-[68px] min-w-[68px] py-1 px-px align-middle border-b border-slate-200 whitespace-nowrap ${
-                                    slotEdited ? 'bg-indigo-100/80' : cellBg
+                                  className={`w-[68px] min-w-[68px] py-1 px-px align-middle border-b ${rowBorderB} whitespace-nowrap ${
+                                    slotEdited ? 'bg-purple-200' : cellBg
                                   } ${
                                     isLast ? 'border-r-2 border-r-slate-300' : 'border-r border-r-slate-200'
                                   }`}
@@ -1299,7 +1305,7 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                                   ? `Geomean N-1: ${formatNumber(obs.prevAvgPrice, 2)}`
                                   : undefined
                               }
-                              className={`w-[68px] min-w-[68px] py-2 px-1 text-right font-sans text-[11.5px] tracking-[-0.025em] tabular-nums font-semibold text-slate-800 align-middle border-b border-r border-slate-200 whitespace-nowrap ${cellBg}`}
+                              className={`w-[68px] min-w-[68px] py-2 px-1 text-right font-sans text-[11.5px] tracking-[-0.025em] tabular-nums font-semibold text-slate-800 align-middle border-b ${rowBorderB} border-r border-slate-200 whitespace-nowrap ${cellBg}`}
                             >
                               {obs.prevAvgPrice ? formatNumber(obs.prevAvgPrice, 0) : '—'}
                             </td>
@@ -1309,18 +1315,18 @@ export const RespondentRHView: React.FC<RespondentRHViewProps> = ({
                                   ? `Geomean N: ${formatNumber(obs.currAvgPrice, 2)}`
                                   : undefined
                               }
-                              className={`w-[68px] min-w-[68px] py-2 px-1 text-right font-sans text-[11.5px] tracking-[-0.025em] tabular-nums font-bold text-slate-950 align-middle border-b border-r border-slate-200 whitespace-nowrap ${cellBg}`}
+                              className={`w-[68px] min-w-[68px] py-2 px-1 text-right font-sans text-[11.5px] tracking-[-0.025em] tabular-nums font-bold text-slate-950 align-middle border-b ${rowBorderB} border-r border-slate-200 whitespace-nowrap ${cellBg}`}
                             >
                               {obs.currAvgPrice ? formatNumber(obs.currAvgPrice, 0) : '—'}
                             </td>
                             <td
-                              className={`w-[66px] min-w-[66px] py-2 px-1 text-right font-sans text-[12px] tracking-[-0.02em] tabular-nums align-middle border-b border-r border-slate-200 whitespace-nowrap ${cellBg} ${rhColor(
+                              className={`w-[66px] min-w-[66px] py-2 px-1 text-right font-sans text-[12px] tracking-[-0.02em] tabular-nums align-middle border-b ${rowBorderB} border-r border-slate-200 whitespace-nowrap ${cellBg} ${rhColor(
                                 obs.priceRelative
                               )}`}
                             >
                               {obs.priceRelative ? formatIndex(obs.priceRelative, 3) : 'Kosong'}
                             </td>
-                            <td className={`w-[56px] min-w-[56px] py-1.5 px-0.5 align-middle border-b border-slate-200 ${cellBg}`}>
+                            <td className={`w-[56px] min-w-[56px] py-1.5 px-0.5 align-middle border-b ${rowBorderB} ${cellBg}`}>
                               <ObservationNotePopoverCell
                                 obs={obs}
                                 isFlagged={isFlagged}

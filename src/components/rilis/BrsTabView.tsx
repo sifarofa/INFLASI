@@ -401,7 +401,7 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
               <div className="overflow-x-auto max-h-[540px]">
                 <table
                   className={`${
-                    config.columnFitMode === 'relaxed' ? 'min-w-full' : 'w-auto'
+                    'min-w-full'
                   } text-xs border-collapse`}
                 >
                   <thead className="bg-slate-50 text-slate-600 sticky top-0 z-10 border-b border-slate-200">
@@ -474,7 +474,7 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
               <div className="overflow-x-auto max-h-[540px]">
                 <table
                   className={`${
-                    config.columnFitMode === 'relaxed' ? 'min-w-full' : 'w-auto'
+                    'min-w-full'
                   } text-xs border-collapse`}
                 >
                   <thead className="bg-slate-50 text-slate-600 sticky top-0 z-10 border-b border-slate-200">
@@ -558,7 +558,7 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
           <div className="overflow-x-auto max-h-[600px]">
             <table
               className={`${
-                config.columnFitMode === 'relaxed' ? 'min-w-full' : 'w-auto'
+                'min-w-full'
               } text-xs border-collapse`}
             >
               <thead className="bg-slate-50 text-slate-700 sticky top-0 z-20 border-b border-slate-200">
@@ -691,7 +691,7 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
           <div className="overflow-x-auto max-h-[560px]">
             <table
               className={`${
-                config.columnFitMode === 'relaxed' ? 'min-w-full' : 'w-auto'
+                'min-w-full'
               } text-xs border-collapse`}
             >
               <thead className="bg-slate-50 text-slate-700 sticky top-0 z-10 border-b border-slate-200">

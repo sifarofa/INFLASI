@@ -262,7 +262,7 @@ export const RilisAppearanceModal: React.FC = () => {
                   htmlFor="rilis-col-fit"
                   className="block text-xs font-bold text-slate-800 mb-1.5"
                 >
-                  Penyesuaian Lebar Kolom Tabel (UI &amp; PNG)
+                  Kepadatan Padding Tabel (Layar Fit to Window · PNG Fit to Content)
                 </label>
                 <select
                   id="rilis-col-fit"
@@ -272,9 +272,9 @@ export const RilisAppearanceModal: React.FC = () => {
                   }
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none"
                 >
-                  <option value="auto">Otomatis Pas Isi (Direkomendasikan — tanpa ruang kosong berlebih)</option>
+                  <option value="auto">Otomatis (Layar penuh seimbang, export PNG pas isi)</option>
                   <option value="compact">Rapat / Hemat Ruang (Cocok untuk banyak indikator sekaligus)</option>
-                  <option value="relaxed">Lega / Lebar Penuh</option>
+                  <option value="relaxed">Lega (Padding lebih luas)</option>
                 </select>
               </div>
             </>
