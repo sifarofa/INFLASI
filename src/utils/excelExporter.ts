@@ -939,5 +939,135 @@ export function exportQualityAverageWorkbook(params: {
   XLSX.writeFile(wb, `Rata2_Harga_Kualitas_${regSlug}${marketSlug}_${startSlug}_sd_${endSlug}.xlsx`);
 }
 
+export interface ExportHarmonisasiRow {
+  no: number;
+  kode: string;
+  nama: string;
+  statusPakom: string;
+  regions: Record<
+    RegionCode,
+    {
+      inPakom: boolean;
+      rh: number | null;
+      direction: 'Naik' | 'Turun' | 'Stabil' | null;
+      refDirection: 'Naik' | 'Turun' | 'Stabil' | null;
+    }
+  >;
+  naikCount: number;
+  turunCount: number;
+  stabilCount: number;
+}
 
+export function exportHarmonisasiMatrixWorkbook(params: {
+  period: PeriodSelection;
+  regionOrder: RegionCode[];
+  regionLabels: Record<RegionCode, string>;
+  rows: ExportHarmonisasiRow[];
+  includeCsvRef?: boolean;
+}): void {
+  const { period, regionOrder, regionLabels, rows, includeCsvRef = false } = params;
+  const wb = XLSX.utils.book_new();
+  const periodLabel = formatPeriodLabel(period);
 
+  // Sheet 1: Matriks RH + Arah (live)
+  const aoa: unknown[][] = [
+    [`MATRIKS RH & ARAH PERUBAHAN HARGA (HARMONISASI) — ${periodLabel.toUpperCase()}`],
+    [
+      'Keterangan: Naik jika RH > 100,001 | Turun jika RH < 99,999 | Stabil jika RH ≈ 100,000 | Kosong jika tidak ada di Pakom wilayah',
+    ],
+    [],
+    [
+      'No.',
+      'Kode',
+      'Komoditas',
+      ...regionOrder.flatMap((code) => [
+        `${regionLabels[code]} (${code}) RH`,
+        `${regionLabels[code]} (${code}) Arah`,
+      ]),
+      'Kab Naik',
+      'Kab Turun',
+      'Kab Stabil',
+      'Catatan',
+    ],
+    ...rows.map((r) => [
+      r.no,
+      r.kode || '-',
+      r.nama,
+      ...regionOrder.flatMap((code) => {
+        const cell = r.regions[code];
+        if (!cell?.inPakom || cell.rh === null) return ['', ''];
+        return [Number(cell.rh.toFixed(4)), cell.direction ?? ''];
+      }),
+      r.naikCount,
+      r.turunCount,
+      r.stabilCount,
+      r.statusPakom,
+    ]),
+  ];
+
+  // Summary count rows
+  const countRow = (label: string, target: 'Naik' | 'Turun' | 'Stabil') => [
+    '',
+    '',
+    label,
+    ...regionOrder.flatMap((code) => [
+      '',
+      rows.filter((r) => r.regions[code]?.direction === target).length,
+    ]),
+    '',
+    '',
+    '',
+    '',
+  ];
+  aoa.push(
+    [],
+    countRow('JUMLAH NAIK', 'Naik'),
+    countRow('JUMLAH TURUN', 'Turun'),
+    countRow('JUMLAH STABIL', 'Stabil')
+  );
+
+  const wsMatrix = XLSX.utils.aoa_to_sheet(aoa);
+  wsMatrix['!cols'] = [
+    { wch: 5 },
+    { wch: 10 },
+    { wch: 32 },
+    ...regionOrder.flatMap(() => [{ wch: 12 }, { wch: 10 }]),
+    { wch: 10 },
+    { wch: 10 },
+    { wch: 10 },
+    { wch: 22 },
+  ];
+  XLSX.utils.book_append_sheet(wb, wsMatrix, 'Matriks_RH_Arah');
+
+  // Sheet 2: Format Ringkas Arah (menyerupai format CSV harmonisasi)
+  const dirAoA: unknown[][] = [
+    [`ARAH PERUBAHAN HARGA — ${periodLabel.toUpperCase()}`],
+    [],
+    [
+      'No.',
+      'Komoditi',
+      ...regionOrder.map((code) => regionLabels[code]),
+      ...(includeCsvRef ? regionOrder.map((code) => `CSV Ref ${regionLabels[code]}`) : []),
+      'Keterangan',
+    ],
+    ...rows.map((r) => [
+      r.no,
+      r.nama,
+      ...regionOrder.map((code) => r.regions[code]?.direction ?? ''),
+      ...(includeCsvRef ? regionOrder.map((code) => r.regions[code]?.refDirection ?? '') : []),
+      r.statusPakom,
+    ]),
+  ];
+  const wsDir = XLSX.utils.aoa_to_sheet(dirAoA);
+  wsDir['!cols'] = [
+    { wch: 5 },
+    { wch: 32 },
+    ...regionOrder.map(() => ({ wch: 14 })),
+    ...(includeCsvRef ? regionOrder.map(() => ({ wch: 16 })) : []),
+    { wch: 24 },
+  ];
+  XLSX.utils.book_append_sheet(wb, wsDir, 'Arah_Ringkas');
+
+  const slug = periodLabel.replace(/\s+/g, '_');
+  XLSX.writeFile(wb, `Matriks_RH_Harmonisasi_${slug}.xlsx`);
+}

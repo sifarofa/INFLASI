@@ -4,6 +4,7 @@ import {
   ChevronDown,
   Download,
   FileSpreadsheet,
+  GitCompareArrows,
   Loader2,
   LogOut,
   Menu,
@@ -29,8 +30,9 @@ import { PusatUploadView, type PusatUploadSection } from './components/PusatUplo
 import { RespondentRHView } from './components/RespondentRHView';
 import { AngkaSementaraRankingView } from './components/AngkaSementaraRankingView';
 import { RilisPaparanView } from './components/rilis/RilisPaparanView';
+import { HarmonisasiMatrixView } from './components/HarmonisasiMatrixView';
 
-type ActiveTab = 'dashboard' | 'lk' | 'update' | 'responden' | 'ranking' | 'rilis';
+type ActiveTab = 'dashboard' | 'lk' | 'update' | 'responden' | 'harmonisasi' | 'ranking' | 'rilis';
 
 export default function App() {
   const {
@@ -131,6 +133,7 @@ export default function App() {
         { id: 'lk', label: 'Lembar Kerja', icon: Table2 },
         { id: 'update', label: 'Pusat Upload', icon: UploadCloud },
         { id: 'responden', label: 'RH Responden', icon: Users },
+        { id: 'harmonisasi', label: 'Matriks RH', icon: GitCompareArrows },
         { id: 'ranking', label: 'Ranking INF(MoM)', icon: Trophy },
         { id: 'rilis', label: 'Rilis & Paparan', icon: Presentation },
       ]
@@ -138,6 +141,7 @@ export default function App() {
         { id: 'dashboard', label: 'Dashboard', icon: BarChart3 },
         { id: 'lk', label: 'Lembar Kerja', icon: Table2 },
         { id: 'responden', label: 'RH Responden', icon: Users },
+        { id: 'harmonisasi', label: 'Matriks RH', icon: GitCompareArrows },
         { id: 'rilis', label: 'Rilis & Paparan', icon: Presentation },
       ];
 
@@ -747,6 +751,16 @@ export default function App() {
                     })
                 : undefined
             }
+          />
+        )}
+
+        {safeTab === 'harmonisasi' && (
+          <HarmonisasiMatrixView
+            period={period}
+            results={results}
+            jejerRows={jejerRows}
+            allNodes={allNodes}
+            onNavigateToLK={isProvinsi ? handleOpenLK : undefined}
           />
         )}
 
