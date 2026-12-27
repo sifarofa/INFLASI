@@ -222,6 +222,110 @@ function tryMatchHeaderInRow(
   return 0;
 }
 
+function colIndexToLetter(colIdx: number): string {
+  let n = colIdx;
+  let s = '';
+  while (n >= 0) {
+    s = String.fromCharCode((n % 26) + 65) + s;
+    n = Math.floor(n / 26) - 1;
+  }
+  return s;
+}
+
+function scoreSheetForHint(
+  sheetRows: unknown[][],
+  hint: UploadFileKind | 'RESPONDENT'
+): number {
+  const limit = Math.min(sheetRows.length, 200);
+  let best = 0;
+  for (let i = 0; i < limit; i++) {
+    const normalized = (sheetRows[i] ?? []).map(normalizeHeaderCell);
+    const s = tryMatchHeaderInRow(normalized, hint);
+    if (s === 3) return 3;
+    if (s > best) best = s;
+    // Also check 2-row merged header
+    if (i + 1 < limit) {
+      const nextNorm = (sheetRows[i + 1] ?? []).map(normalizeHeaderCell);
+      const maxLen = Math.max(normalized.length, nextNorm.length);
+      const merged: string[] = [];
+      for (let c = 0; c < maxLen; c++) {
+        const a = normalized[c] ?? '';
+        const b = nextNorm[c] ?? '';
+        merged.push(a && b ? `${a} ${b}` : a || b);
+      }
+      const sMerged = tryMatchHeaderInRow(merged, hint);
+      if (sMerged === 3) return 3;
+      if (sMerged > best) best = sMerged;
+    }
+  }
+  return best;
+}
+
+function parseDelimitedText(textContent: string): unknown[][] {
+  const cleanText = textContent.replace(/^\uFEFF/, '');
+  const lines = cleanText.split(/\r?\n|\r/).filter((line) => line.length > 0);
+  // Handle BPS quoted-tab lines if present
+  if (lines.length > 0 && lines[0].startsWith('"') && lines[0].includes('\t')) {
+    return lines.map((rawLine) => {
+      let line = rawLine.trim();
+      if (line.endsWith(',')) line = line.slice(0, -1).trim();
+      if (line.startsWith('"') && line.endsWith('"') && line.length >= 2) {
+        line = line.slice(1, -1);
+      }
+      return line.split('\t').map((cell) => cell.replace(/""/g, '"').trim());
+    });
+  }
+
+  const delimiter = detectCsvDelimiter(cleanText);
+  return lines.map((line) => splitCsvLine(line, delimiter));
+}
+
+function getSheetStartColOffset(sheet: XLSX.WorkSheet): number {
+  const ref = sheet['!ref'];
+  if (!ref) return 0;
+  try {
+    return XLSX.utils.decode_range(ref).s.c;
+  } catch {
+    return 0;
+  }
+}
+
+function padRowsWithStartCol(rows: unknown[][], startCol: number): unknown[][] {
+  if (startCol <= 0) return rows;
+  const pad = Array.from({ length: startCol }, () => '');
+  return rows.map((r) => [...pad, ...(r ?? [])]);
+}
+
+function isLikelyPlainTextBuffer(bytes: Uint8Array): boolean {
+  if (bytes.length < 4) return false;
+  // ZIP (.xlsx) magic: PK\x03\x04
+  if (bytes[0] === 0x50 && bytes[1] === 0x4b) return false;
+  // OLE2 (.xls) magic: D0 CF 11 E0
+  if (bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0) {
+    return false;
+  }
+  const sampleLen = Math.min(bytes.length, 512);
+  let textBytes = 0;
+  let hasHtmlTag = false;
+  for (let i = 0; i < sampleLen; i++) {
+    const b = bytes[i];
+    if (b === 0x09 || b === 0x0a || b === 0x0d || (b >= 0x20 && b <= 0x7e) || b >= 0xc0) {
+      textBytes++;
+    }
+    if (b === 0x3c) hasHtmlTag = true; // '<'
+  }
+  if (hasHtmlTag && textBytes / sampleLen > 0.8) {
+    // HTML table disguised as .xls — let SheetJS handle it
+    const head = new TextDecoder('utf-8', { fatal: false })
+      .decode(bytes.slice(0, sampleLen))
+      .toLowerCase();
+    if (head.includes('<table') || head.includes('<html') || head.includes('<tr') || head.includes('<?xml')) {
+      return false;
+    }
+  }
+  return textBytes / sampleLen > 0.9;
+}
+
 export async function readSpreadsheetRows(
   fileOrText: File | string,
   fileName = 'data.csv',
@@ -239,31 +343,27 @@ export async function readSpreadsheetRows(
   }
 
   if (isTextDelimited && textContent !== null) {
-    const cleanText = textContent.replace(/^\uFEFF/, '');
-    const lines = cleanText.split(/\r?\n|\r/).filter((line) => line.length > 0);
-    // Handle BPS quoted-tab lines if present
-    if (lines.length > 0 && lines[0].startsWith('"') && lines[0].includes('\t')) {
-      return lines.map((rawLine) => {
-        let line = rawLine.trim();
-        if (line.endsWith(',')) line = line.slice(0, -1).trim();
-        if (line.startsWith('"') && line.endsWith('"') && line.length >= 2) {
-          line = line.slice(1, -1);
-        }
-        return line.split('\t').map((cell) => cell.replace(/""/g, '"').trim());
-      });
-    }
-
-    const delimiter = detectCsvDelimiter(cleanText);
-    return lines.map((line) => splitCsvLine(line, delimiter));
+    return parseDelimitedText(textContent);
   }
 
   const buffer = await (fileOrText as File).arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+
+  // Guard for CSV/TSV files renamed as .xls/.xlsx
+  if (isLikelyPlainTextBuffer(bytes)) {
+    const decoded = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+    if (decoded.includes(';') || decoded.includes('\t') || decoded.includes(',')) {
+      return parseDelimitedText(decoded);
+    }
+  }
+
   const workbook = XLSX.read(buffer, { type: 'array' });
   if (workbook.SheetNames.length === 0) return [];
 
   if (workbook.SheetNames.length === 1 || !options?.hint) {
     const sheet = workbook.Sheets[workbook.SheetNames[0]];
-    return XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' }) as unknown[][];
+    const raw = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', blankrows: true }) as unknown[][];
+    return padRowsWithStartCol(raw, getSheetStartColOffset(sheet));
   }
 
   // Multi-sheet workbook: pick the sheet whose header best matches the requested upload kind
@@ -271,15 +371,9 @@ export async function readSpreadsheetRows(
   let bestScore = -1;
   for (const name of workbook.SheetNames) {
     const sheet = workbook.Sheets[name];
-    const sheetRows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' }) as unknown[][];
-    let sheetScore = 0;
-    const limit = Math.min(sheetRows.length, 40);
-    for (let i = 0; i < limit; i++) {
-      const normalized = (sheetRows[i] ?? []).map(normalizeHeaderCell);
-      const s = tryMatchHeaderInRow(normalized, options.hint);
-      if (s > sheetScore) sheetScore = s;
-      if (sheetScore === 3) break;
-    }
+    const raw = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', blankrows: true }) as unknown[][];
+    const sheetRows = padRowsWithStartCol(raw, getSheetStartColOffset(sheet));
+    const sheetScore = scoreSheetForHint(sheetRows, options.hint);
     if (sheetScore === 3) return sheetRows;
     if (sheetScore > bestScore) {
       bestScore = sheetScore;
@@ -427,7 +521,7 @@ function findHeaderRow(rows: unknown[][], kind: UploadFileKind): {
   regionCodeIdx: number;
   ihkIdx: number;
 } {
-  const scanLimit = Math.min(rows.length, 50);
+  const scanLimit = Math.min(rows.length, 200);
   const normalizedRows = rows.slice(0, scanLimit).map((r) => (r ?? []).map(normalizeHeaderCell));
 
   const extractMeta = (row: string[]) => ({
@@ -498,34 +592,52 @@ function findHeaderRow(rows: unknown[][], kind: UploadFileKind): {
     );
   }
 
-  let sampleHeaders: string[] = [];
+  let sampleRowIdx = -1;
+  let samplePairs: Array<{ col: string; val: string }> = [];
   for (let i = 0; i < normalizedRows.length; i++) {
-    const rawCells = (rows[i] ?? [])
-      .map((c) => String(c ?? '').replace(/\s+/g, ' ').trim())
-      .filter(Boolean);
+    const row = rows[i] ?? [];
+    const pairs: Array<{ col: string; val: string }> = [];
+    for (let c = 0; c < row.length; c++) {
+      const v = String(row[c] ?? '').replace(/\s+/g, ' ').trim();
+      if (v) pairs.push({ col: colIndexToLetter(c), val: v });
+    }
     const norm = normalizedRows[i];
     if (norm.some((h) => isCodeHeader(h) || isNameHeader(h))) {
-      sampleHeaders = rawCells;
+      sampleRowIdx = i;
+      samplePairs = pairs;
       break;
     }
-    if (sampleHeaders.length === 0 && rawCells.length >= 2) {
-      sampleHeaders = rawCells;
+    if (samplePairs.length === 0 && pairs.length >= 2) {
+      sampleRowIdx = i;
+      samplePairs = pairs;
     }
   }
+
+  const looksNumericOnly =
+    samplePairs.length >= 2 &&
+    samplePairs.every((p) => parseFlexibleNumber(p.val) !== null);
+
   const headerHint =
-    sampleHeaders.length > 0
-      ? ` Kolom terdeteksi: ${sampleHeaders.slice(0, 8).map((h) => `"${h}"`).join(', ')}.`
-      : '';
+    samplePairs.length > 0
+      ? ` Baris ${sampleRowIdx + 1} (${rows.length} baris): ${samplePairs
+          .slice(0, 8)
+          .map((p) => `${p.col}="${p.val}"`)
+          .join(', ')}.`
+      : ` (${rows.length} baris terbaca, tidak ada baris header >= 2 kolom).`;
+
+  const numericAdvice = looksNumericOnly
+    ? ' Baris yang terbaca hanya berisi angka (tanpa kolom Kode Komoditas & judul kolom). Pastikan file tidak terpotong di kolom A–C dan memiliki baris header "Kode Komoditas" & "RH" (gunakan tombol Template RH sebagai acuan).'
+    : '';
 
   if (kind === 'NK0') {
     throw new Error(
-      `Header kolom "Kel"/"Kode Komoditas" dan "NK0=SBH2022"/"NK0" tidak ditemukan pada file.${headerHint}`
+      `Header kolom "Kel"/"Kode Komoditas" dan "NK0=SBH2022"/"NK0" tidak ditemukan pada file.${headerHint}${numericAdvice}`
     );
   }
   throw new Error(
     kind === 'NK_PREV'
-      ? `Header kolom "Kode Komoditas" dan "NK" tidak ditemukan pada file.${headerHint}`
-      : `Header kolom "Kode Komoditas" dan "RH" tidak ditemukan pada file.${headerHint}`
+      ? `Header kolom "Kode Komoditas" dan "NK" tidak ditemukan pada file.${headerHint}${numericAdvice}`
+      : `Header kolom "Kode Komoditas" dan "RH" tidak ditemukan pada file.${headerHint}${numericAdvice}`
   );
 }
 
