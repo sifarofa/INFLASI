@@ -326,6 +326,315 @@ function isLikelyPlainTextBuffer(bytes: Uint8Array): boolean {
   return textBytes / sampleLen > 0.9;
 }
 
+function isZipBuffer(bytes: Uint8Array): boolean {
+  return bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b;
+}
+
+function decodeXmlEntities(text: string): string {
+  return text
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+function stripXmlNamespaces(xml: string): string {
+  // Turn <x:sst ...> -> <sst ...>, </x:t> -> </t>
+  return xml.replace(/<(\/?)[A-Za-z_][\w.-]*:([A-Za-z_][\w.-]*)/g, '<$1$2');
+}
+
+interface ZipEntryMeta {
+  name: string;
+  method: number;
+  compSize: number;
+  localHeaderOffset: number;
+}
+
+function readZipCentralDirectory(bytes: Uint8Array): ZipEntryMeta[] {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  // Find EOCD signature 0x06054b50 from end of file (max comment size 65535)
+  const minOffset = Math.max(0, bytes.length - 65557);
+  let eocdOffset = -1;
+  for (let i = bytes.length - 22; i >= minOffset; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset === -1) return [];
+
+  const totalEntries = view.getUint16(eocdOffset + 10, true);
+  let cdOffset = view.getUint32(eocdOffset + 16, true);
+  const decoder = new TextDecoder('utf-8', { fatal: false });
+  const entries: ZipEntryMeta[] = [];
+
+  for (let i = 0; i < totalEntries && cdOffset + 46 <= bytes.length; i++) {
+    if (view.getUint32(cdOffset, true) !== 0x02014b50) break;
+    const method = view.getUint16(cdOffset + 10, true);
+    const compSize = view.getUint32(cdOffset + 20, true);
+    const nameLen = view.getUint16(cdOffset + 28, true);
+    const extraLen = view.getUint16(cdOffset + 30, true);
+    const commentLen = view.getUint16(cdOffset + 32, true);
+    const localHeaderOffset = view.getUint32(cdOffset + 42, true);
+    const nameStart = cdOffset + 46;
+    const nameEnd = Math.min(bytes.length, nameStart + nameLen);
+    const name = decoder.decode(bytes.subarray(nameStart, nameEnd)).replace(/\\/g, '/');
+    entries.push({ name, method, compSize, localHeaderOffset });
+    cdOffset = nameStart + nameLen + extraLen + commentLen;
+  }
+  return entries;
+}
+
+async function inflateRawBytes(data: Uint8Array): Promise<Uint8Array> {
+  if (typeof DecompressionStream === 'undefined') {
+    throw new Error('DecompressionStream unavailable');
+  }
+  const ds = new DecompressionStream('deflate-raw');
+  const writer = ds.writable.getWriter();
+  const copy = new Uint8Array(data.byteLength);
+  copy.set(data);
+  void writer.write(copy).then(() => writer.close());
+  const reader = ds.readable.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  }
+  const merged = new Uint8Array(total);
+  let pos = 0;
+  for (const ch of chunks) {
+    merged.set(ch, pos);
+    pos += ch.byteLength;
+  }
+  return merged;
+}
+
+async function readZipEntryText(bytes: Uint8Array, entry: ZipEntryMeta): Promise<string | null> {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const lh = entry.localHeaderOffset;
+  if (lh + 30 > bytes.length || view.getUint32(lh, true) !== 0x04034b50) return null;
+  const nameLen = view.getUint16(lh + 26, true);
+  const extraLen = view.getUint16(lh + 28, true);
+  const dataStart = lh + 30 + nameLen + extraLen;
+  const dataEnd = Math.min(bytes.length, dataStart + entry.compSize);
+  const payload = bytes.subarray(dataStart, dataEnd);
+
+  let raw: Uint8Array;
+  if (entry.method === 0) {
+    raw = payload;
+  } else if (entry.method === 8) {
+    raw = await inflateRawBytes(payload);
+  } else {
+    return null;
+  }
+  return new TextDecoder('utf-8', { fatal: false }).decode(raw).replace(/^\uFEFF/, '');
+}
+
+function parseSharedStringsXml(xml: string): string[] {
+  const clean = stripXmlNamespaces(xml);
+  const strings: string[] = [];
+  const siRegex = /<si(?:\s[^>]*)?>([\s\S]*?)<\/si>/gi;
+  let siMatch: RegExpExecArray | null;
+  while ((siMatch = siRegex.exec(clean)) !== null) {
+    const inner = siMatch[1];
+    // Skip phonetic guide <rPh> blocks
+    const withoutPhonetic = inner.replace(/<rPh(?:\s[^>]*)?>[\s\S]*?<\/rPh>/gi, '');
+    const tRegex = /<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/gi;
+    let tMatch: RegExpExecArray | null;
+    let acc = '';
+    while ((tMatch = tRegex.exec(withoutPhonetic)) !== null) {
+      acc += decodeXmlEntities(tMatch[1]);
+    }
+    strings.push(acc);
+  }
+  return strings;
+}
+
+function colLettersToIndex(letters: string): number {
+  let idx = 0;
+  const upper = letters.toUpperCase();
+  for (let i = 0; i < upper.length; i++) {
+    idx = idx * 26 + (upper.charCodeAt(i) - 64);
+  }
+  return idx - 1;
+}
+
+function parseWorksheetXml(xml: string, sharedStrings: string[]): {
+  rows: unknown[][];
+  stringCount: number;
+  numericCount: number;
+} {
+  const clean = stripXmlNamespaces(xml);
+  const rowMap = new Map<number, unknown[]>();
+  let maxRow = -1;
+  let maxCol = -1;
+  let stringCount = 0;
+  let numericCount = 0;
+  let autoRowIdx = 0;
+
+  const rowRegex = /<row(?:\s[^>]*)?>([\s\S]*?)<\/row>/gi;
+  const rowTagRegex = /<row([^>]*)>/gi;
+  let rMatch: RegExpExecArray | null;
+  while ((rMatch = rowRegex.exec(clean)) !== null) {
+    const fullRowStart = clean.slice(rMatch.index, rMatch.index + 200);
+    rowTagRegex.lastIndex = 0;
+    const rt = rowTagRegex.exec(fullRowStart);
+    const rAttr = rt?.[1]?.match(/\br="(\d+)"/i)?.[1];
+    const rowIdx = rAttr ? Math.max(0, parseInt(rAttr, 10) - 1) : autoRowIdx;
+    autoRowIdx = rowIdx + 1;
+    const innerRow = rMatch[1];
+
+    const cells: unknown[] = rowMap.get(rowIdx) ?? [];
+    let autoColIdx = 0;
+    const cellRegex = /<c([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/gi;
+    let cMatch: RegExpExecArray | null;
+    while ((cMatch = cellRegex.exec(innerRow)) !== null) {
+      const attrs = cMatch[1] ?? '';
+      const body = cMatch[2] ?? '';
+      const refAttr = attrs.match(/\br="([A-Za-z]+)\d+"/i)?.[1];
+      const colIdx = refAttr ? colLettersToIndex(refAttr) : autoColIdx;
+      autoColIdx = colIdx + 1;
+      const typeAttr = attrs.match(/\bt="([^"]+)"/i)?.[1]?.toLowerCase() ?? '';
+
+      let val: unknown = '';
+      if (typeAttr === 's') {
+        const vText = body.match(/<v(?:\s[^>]*)?>([\s\S]*?)<\/v>/i)?.[1]?.trim();
+        const sIdx = vText !== undefined ? parseInt(vText, 10) : NaN;
+        if (Number.isFinite(sIdx) && sIdx >= 0 && sIdx < sharedStrings.length) {
+          val = sharedStrings[sIdx];
+          if (String(val).trim()) stringCount++;
+        }
+      } else if (typeAttr === 'inlinestr') {
+        const isBlock = body.match(/<is(?:\s[^>]*)?>([\s\S]*?)<\/is>/i)?.[1] ?? body;
+        const withoutPhonetic = isBlock.replace(/<rPh(?:\s[^>]*)?>[\s\S]*?<\/rPh>/gi, '');
+        const tRegex = /<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/gi;
+        let tMatch: RegExpExecArray | null;
+        let acc = '';
+        while ((tMatch = tRegex.exec(withoutPhonetic)) !== null) {
+          acc += decodeXmlEntities(tMatch[1]);
+        }
+        val = acc;
+        if (acc.trim()) stringCount++;
+      } else if (typeAttr === 'str' || typeAttr === 'e') {
+        const vText = body.match(/<v(?:\s[^>]*)?>([\s\S]*?)<\/v>/i)?.[1];
+        if (vText !== undefined && vText !== '') {
+          val = decodeXmlEntities(vText);
+          if (String(val).trim()) stringCount++;
+        } else {
+          const fText = body.match(/<f(?:\s[^>]*)?>([\s\S]*?)<\/f>/i)?.[1]?.trim();
+          const literal = fText?.match(/^"(.*)"$/);
+          if (literal) {
+            val = decodeXmlEntities(literal[1]);
+            if (String(val).trim()) stringCount++;
+          }
+        }
+      } else if (typeAttr === 'b') {
+        const vText = body.match(/<v(?:\s[^>]*)?>([\s\S]*?)<\/v>/i)?.[1]?.trim();
+        val = vText === '1' ? 'TRUE' : vText === '0' ? 'FALSE' : '';
+      } else {
+        const vText = body.match(/<v(?:\s[^>]*)?>([\s\S]*?)<\/v>/i)?.[1]?.trim();
+        if (vText !== undefined && vText !== '') {
+          const num = Number(vText);
+          if (Number.isFinite(num)) {
+            val = num;
+            numericCount++;
+          } else {
+            val = decodeXmlEntities(vText);
+            stringCount++;
+          }
+        } else {
+          // Handle string literal formulas without cached value
+          const fText = body.match(/<f(?:\s[^>]*)?>([\s\S]*?)<\/f>/i)?.[1]?.trim();
+          const literal = fText?.match(/^"(.*)"$/);
+          if (literal) {
+            val = decodeXmlEntities(literal[1]);
+            if (String(val).trim()) stringCount++;
+          }
+        }
+      }
+
+      if (val !== '') {
+        cells[colIdx] = val;
+        if (colIdx > maxCol) maxCol = colIdx;
+        if (rowIdx > maxRow) maxRow = rowIdx;
+      }
+    }
+    if (cells.length > 0) {
+      rowMap.set(rowIdx, cells);
+    }
+  }
+
+  if (maxRow < 0) return { rows: [], stringCount, numericCount };
+  const dense: unknown[][] = [];
+  const colLen = Math.max(1, maxCol + 1);
+  for (let r = 0; r <= maxRow; r++) {
+    const src = rowMap.get(r);
+    const out: unknown[] = new Array(colLen).fill('');
+    if (src) {
+      for (let c = 0; c < Math.min(colLen, src.length); c++) {
+        if (src[c] !== undefined) out[c] = src[c];
+      }
+    }
+    dense.push(out);
+  }
+  return { rows: dense, stringCount, numericCount };
+}
+
+async function tryRecoverXlsxViaNativeZip(
+  bytes: Uint8Array,
+  hint?: UploadFileKind | 'RESPONDENT'
+): Promise<{ rows: unknown[][]; score: number; stringCount: number } | null> {
+  try {
+    const entries = readZipCentralDirectory(bytes);
+    if (entries.length === 0) return null;
+
+    // Locate sharedStrings.xml case-insensitively (even if workbook.xml.rels missed or misnamed it)
+    const sstEntry = entries.find((e) => e.name.toLowerCase().endsWith('sharedstrings.xml'));
+    let sharedStrings: string[] = [];
+    if (sstEntry) {
+      const sstXml = await readZipEntryText(bytes, sstEntry);
+      if (sstXml) sharedStrings = parseSharedStringsXml(sstXml);
+    }
+
+    const wsEntries = entries
+      .filter((e) => /worksheets\/[^/]+\.xml$/i.test(e.name))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    if (wsEntries.length === 0) return null;
+
+    let bestRows: unknown[][] = [];
+    let bestScore = -1;
+    let bestStrings = -1;
+    for (const wsEntry of wsEntries) {
+      const wsXml = await readZipEntryText(bytes, wsEntry);
+      if (!wsXml) continue;
+      const parsed = parseWorksheetXml(wsXml, sharedStrings);
+      const score = hint ? scoreSheetForHint(parsed.rows, hint) : parsed.stringCount > 0 ? 1 : 0;
+      if (
+        score > bestScore ||
+        (score === bestScore && parsed.stringCount > bestStrings)
+      ) {
+        bestScore = score;
+        bestStrings = parsed.stringCount;
+        bestRows = parsed.rows;
+      }
+      if (hint && score === 3) break;
+    }
+
+    if (bestRows.length === 0) return null;
+    return { rows: bestRows, score: bestScore, stringCount: bestStrings };
+  } catch {
+    return null;
+  }
+}
+
 export async function readSpreadsheetRows(
   fileOrText: File | string,
   fileName = 'data.csv',
@@ -357,29 +666,49 @@ export async function readSpreadsheetRows(
     }
   }
 
-  const workbook = XLSX.read(buffer, { type: 'array' });
-  if (workbook.SheetNames.length === 0) return [];
-
-  if (workbook.SheetNames.length === 1 || !options?.hint) {
-    const sheet = workbook.Sheets[workbook.SheetNames[0]];
-    const raw = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', blankrows: true }) as unknown[][];
-    return padRowsWithStartCol(raw, getSheetStartColOffset(sheet));
-  }
-
-  // Multi-sheet workbook: pick the sheet whose header best matches the requested upload kind
   let bestRows: unknown[][] = [];
   let bestScore = -1;
-  for (const name of workbook.SheetNames) {
-    const sheet = workbook.Sheets[name];
-    const raw = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', blankrows: true }) as unknown[][];
-    const sheetRows = padRowsWithStartCol(raw, getSheetStartColOffset(sheet));
-    const sheetScore = scoreSheetForHint(sheetRows, options.hint);
-    if (sheetScore === 3) return sheetRows;
-    if (sheetScore > bestScore) {
-      bestScore = sheetScore;
-      bestRows = sheetRows;
+
+  try {
+    const workbook = XLSX.read(buffer, { type: 'array' });
+    if (workbook.SheetNames.length > 0) {
+      if (workbook.SheetNames.length === 1 || !options?.hint) {
+        const sheet = workbook.Sheets[workbook.SheetNames[0]];
+        const raw = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', blankrows: true }) as unknown[][];
+        bestRows = padRowsWithStartCol(raw, getSheetStartColOffset(sheet));
+        bestScore = options?.hint ? scoreSheetForHint(bestRows, options.hint) : bestRows.length > 0 ? 1 : 0;
+      } else {
+        for (const name of workbook.SheetNames) {
+          const sheet = workbook.Sheets[name];
+          const raw = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', blankrows: true }) as unknown[][];
+          const sheetRows = padRowsWithStartCol(raw, getSheetStartColOffset(sheet));
+          const sheetScore = scoreSheetForHint(sheetRows, options.hint);
+          if (sheetScore === 3) return sheetRows;
+          if (sheetScore > bestScore) {
+            bestScore = sheetScore;
+            bestRows = sheetRows;
+          }
+        }
+      }
+    }
+  } catch {
+    // Fall through to native ZIP/XML recovery below if .xlsx
+  }
+
+  // Automatic fallback for .xlsx files where SheetJS 0.18.5 drops sharedStrings/inlineStr
+  // (e.g., <x:sst> namespaces, unlinked sharedStrings.xml, case mismatch, or literal string formulas)
+  if (isZipBuffer(bytes) && (bestRows.length === 0 || (options?.hint && bestScore < 3))) {
+    const recovered = await tryRecoverXlsxViaNativeZip(bytes, options?.hint);
+    if (
+      recovered &&
+      (recovered.score > bestScore ||
+        bestRows.length === 0 ||
+        (recovered.score === bestScore && recovered.stringCount > 0 && bestRows.every((r) => r.every((c) => typeof c !== 'string' || !c.trim()))))
+    ) {
+      return recovered.rows;
     }
   }
+
   return bestRows;
 }
 
