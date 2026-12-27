@@ -132,18 +132,27 @@ function splitCsvLine(line: string, delimiter: string): string[] {
   return result;
 }
 
+function normalizeHeaderCell(raw: unknown): string {
+  return String(raw ?? '')
+    .replace(/[\uFEFF\u200B-\u200D\u00A0]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
 function detectCsvDelimiter(cleanText: string): string {
   const nonEmptyLines = cleanText
-    .split(/\r?\n/)
+    .split(/\r?\n|\r/)
     .map((l) => l.trim())
     .filter((l) => l.length > 0)
-    .slice(0, 25);
+    .slice(0, 40);
 
   if (nonEmptyLines.length === 0) return ';';
 
-  const candidates = [';', ',', '\t'];
+  const candidates = [';', ',', '\t', '|'];
   const headerKeywords = [
     'kode',
+    'kd',
     'komoditas',
     'komoditi',
     'kelompok',
@@ -151,6 +160,7 @@ function detectCsvDelimiter(cleanText: string): string {
     'nk',
     'nk0',
     'rh',
+    'relatif harga',
     'kota',
     'flag',
     'nama responden',
@@ -173,7 +183,7 @@ function detectCsvDelimiter(cleanText: string): string {
         consistentRows++;
       }
       for (const cell of cells) {
-        const norm = cell.trim().toLowerCase();
+        const norm = normalizeHeaderCell(cell);
         if (headerKeywords.some((kw) => norm === kw || norm.startsWith(`${kw} `) || norm.startsWith(`${kw}=`))) {
           keywordHits++;
         }
@@ -190,7 +200,33 @@ function detectCsvDelimiter(cleanText: string): string {
   return bestDelimiter;
 }
 
-export async function readSpreadsheetRows(fileOrText: File | string, fileName = 'data.csv'): Promise<unknown[][]> {
+function tryMatchHeaderInRow(
+  row: string[],
+  kind: UploadFileKind | 'RESPONDENT'
+): number {
+  const hasCode = row.some((h) => isCodeHeader(h));
+  const hasName = row.some((h) => isNameHeader(h));
+  if (kind === 'RESPONDENT') {
+    return hasCode && row.includes('nama responden') ? 3 : 0;
+  }
+  const hasValue =
+    kind === 'NK0'
+      ? row.some((h) => isNk0Header(h))
+      : kind === 'NK_PREV'
+      ? row.some((h) => isNkPrevHeader(h))
+      : row.some((h) => isRhCurrentHeader(h));
+
+  if ((hasCode || hasName) && hasValue) return 3;
+  if (hasValue) return 2;
+  if (hasCode && hasName) return 1;
+  return 0;
+}
+
+export async function readSpreadsheetRows(
+  fileOrText: File | string,
+  fileName = 'data.csv',
+  options?: { hint?: UploadFileKind | 'RESPONDENT' }
+): Promise<unknown[][]> {
   const lowerName = fileName.toLowerCase();
   let isTextDelimited = lowerName.endsWith('.csv') || lowerName.endsWith('.tsv') || lowerName.endsWith('.txt');
   let textContent: string | null = null;
@@ -204,7 +240,7 @@ export async function readSpreadsheetRows(fileOrText: File | string, fileName = 
 
   if (isTextDelimited && textContent !== null) {
     const cleanText = textContent.replace(/^\uFEFF/, '');
-    const lines = cleanText.split(/\r?\n/).filter((line) => line.length > 0);
+    const lines = cleanText.split(/\r?\n|\r/).filter((line) => line.length > 0);
     // Handle BPS quoted-tab lines if present
     if (lines.length > 0 && lines[0].startsWith('"') && lines[0].includes('\t')) {
       return lines.map((rawLine) => {
@@ -223,10 +259,85 @@ export async function readSpreadsheetRows(fileOrText: File | string, fileName = 
 
   const buffer = await (fileOrText as File).arrayBuffer();
   const workbook = XLSX.read(buffer, { type: 'array' });
-  const firstSheetName = workbook.SheetNames[0];
-  if (!firstSheetName) return [];
-  const sheet = workbook.Sheets[firstSheetName];
-  return XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' }) as unknown[][];
+  if (workbook.SheetNames.length === 0) return [];
+
+  if (workbook.SheetNames.length === 1 || !options?.hint) {
+    const sheet = workbook.Sheets[workbook.SheetNames[0]];
+    return XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' }) as unknown[][];
+  }
+
+  // Multi-sheet workbook: pick the sheet whose header best matches the requested upload kind
+  let bestRows: unknown[][] = [];
+  let bestScore = -1;
+  for (const name of workbook.SheetNames) {
+    const sheet = workbook.Sheets[name];
+    const sheetRows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' }) as unknown[][];
+    let sheetScore = 0;
+    const limit = Math.min(sheetRows.length, 40);
+    for (let i = 0; i < limit; i++) {
+      const normalized = (sheetRows[i] ?? []).map(normalizeHeaderCell);
+      const s = tryMatchHeaderInRow(normalized, options.hint);
+      if (s > sheetScore) sheetScore = s;
+      if (sheetScore === 3) break;
+    }
+    if (sheetScore === 3) return sheetRows;
+    if (sheetScore > bestScore) {
+      bestScore = sheetScore;
+      bestRows = sheetRows;
+    }
+  }
+  return bestRows;
+}
+
+function isCodeHeader(h: string): boolean {
+  if (!h) return false;
+  return (
+    h === 'kode komoditas' ||
+    h === 'kode_komoditas' ||
+    h === 'kd komoditas' ||
+    h === 'kd.komoditas' ||
+    h === 'kd. komoditas' ||
+    h === 'kd_komoditas' ||
+    h === 'kode komoditi' ||
+    h === 'kd komoditi' ||
+    h === 'kode kom' ||
+    h === 'kd kom' ||
+    h === 'kd_kom' ||
+    h === 'kode_kom' ||
+    h === 'kode ihk' ||
+    h === 'kode_ihk' ||
+    h === 'kode komoditas ihk' ||
+    h === 'kode barang' ||
+    h === 'kode coicop' ||
+    h === 'coicop' ||
+    h === 'kel' ||
+    h === 'kode'
+  );
+}
+
+function isNameHeader(h: string): boolean {
+  if (!h) return false;
+  return (
+    h === 'nama komoditas' ||
+    h === 'nama_komoditas' ||
+    h === 'nm komoditas' ||
+    h === 'nm. komoditas' ||
+    h === 'nama komoditi' ||
+    h === 'nama kom' ||
+    h === 'kelompok' ||
+    h === 'kelompok/komoditas' ||
+    h === 'komoditas' ||
+    h === 'komoditas/kualitas' ||
+    h === 'komoditi' ||
+    h === 'uraian' ||
+    h === 'uraian komoditas' ||
+    h === 'deskripsi'
+  );
+}
+
+function isNk0Header(h: string): boolean {
+  if (!h) return false;
+  return h === 'nk0=sbh2022' || h === 'nk0=sbh' || h === 'nk0' || h.startsWith('nk0');
 }
 
 function isNkPrevHeader(h: string): boolean {
@@ -252,22 +363,58 @@ function isNkPrevHeader(h: string): boolean {
 
 function isRhCurrentHeader(h: string): boolean {
   if (!h) return false;
-  if (h.includes('%')) return false;
+  if (
+    h.includes('thd total') ||
+    h.startsWith('%nk') ||
+    h.includes('andil') ||
+    h.includes('inflasi') ||
+    h.includes('perubahan') ||
+    h.includes('sebelum') ||
+    h.includes('n-1') ||
+    h.includes('lalu') ||
+    h.includes('prev')
+  ) {
+    return false;
+  }
+  const compact = h.replace(/\(\s*%\s*\)|%/g, '').replace(/[.\s_-]+/g, '');
   if (
     h === 'rh' ||
     h === 'rh (n)' ||
     h === 'rh(n)' ||
+    h === 'rh (%)' ||
+    h === 'rh%' ||
     h === 'rh_n' ||
     h === 'rh_current' ||
     h === 'rh bulan berjalan' ||
-    h === 'relatif harga'
+    h === 'rh bulan ini' ||
+    h === 'rh komoditas' ||
+    h === 'relatif harga' ||
+    h === 'harga relatif' ||
+    h === 'nilai rh' ||
+    h === 'indeks rh' ||
+    h === 'rata-rata rh' ||
+    h === 'rata2 rh' ||
+    compact === 'rh' ||
+    compact === 'rhn' ||
+    compact === 'rh100' ||
+    compact === 'relatifharga' ||
+    compact === 'hargarelatif'
   ) {
     return true;
   }
-  if (/^rh[\s_(-]+[a-z0-9]+/.test(h)) {
+  if (/^r\.?h\.?(?:[\s_(:=-]+[a-z0-9%]|\d)/.test(h)) {
+    return true;
+  }
+  if (/\(\s*rh\s*\)/.test(h)) {
     return true;
   }
   return false;
+}
+
+function findValueIdx(row: string[], kind: UploadFileKind): number {
+  if (kind === 'NK0') return row.findIndex((h) => isNk0Header(h));
+  if (kind === 'NK_PREV') return row.findIndex((h) => isNkPrevHeader(h));
+  return row.findIndex((h) => isRhCurrentHeader(h));
 }
 
 function findHeaderRow(rows: unknown[][], kind: UploadFileKind): {
@@ -280,30 +427,15 @@ function findHeaderRow(rows: unknown[][], kind: UploadFileKind): {
   regionCodeIdx: number;
   ihkIdx: number;
 } {
-  for (let i = 0; i < Math.min(rows.length, 25); i++) {
-    const row = rows[i].map((c) => String(c ?? '').trim().toLowerCase());
-    const codeIdx = row.findIndex(
-      (h) =>
-        h === 'kode komoditas' ||
-        h === 'kode_komoditas' ||
-        h === 'kd komoditas' ||
-        h === 'kd.komoditas' ||
-        h === 'kode komoditi' ||
-        h === 'kel' ||
-        h === 'kode'
-    );
-    const nameIdx = row.findIndex(
-      (h) =>
-        h === 'nama komoditas' ||
-        h === 'nama_komoditas' ||
-        h === 'nama komoditi' ||
-        h === 'kelompok' ||
-        h === 'komoditas' ||
-        h === 'komoditi'
-    );
-    const flagIdx = row.findIndex((h) => h === 'flag' || h === 'in');
-    const kuesIdx = row.findIndex((h) => h === 'kuesioner');
-    const regionCodeIdx = row.findIndex(
+  const scanLimit = Math.min(rows.length, 50);
+  const normalizedRows = rows.slice(0, scanLimit).map((r) => (r ?? []).map(normalizeHeaderCell));
+
+  const extractMeta = (row: string[]) => ({
+    codeIdx: row.findIndex((h) => isCodeHeader(h)),
+    nameIdx: row.findIndex((h) => isNameHeader(h)),
+    flagIdx: row.findIndex((h) => h === 'flag' || h === 'in'),
+    kuesIdx: row.findIndex((h) => h === 'kuesioner'),
+    regionCodeIdx: row.findIndex(
       (h) =>
         h === 'kode kota' ||
         h === 'kode_kota' ||
@@ -312,38 +444,88 @@ function findHeaderRow(rows: unknown[][], kind: UploadFileKind): {
         h === 'kdkota' ||
         h === 'kode wilayah' ||
         h === 'kode_wilayah'
-    );
-    const ihkIdx = row.findIndex(
+    ),
+    ihkIdx: row.findIndex(
       (h) => h === 'ihk' || h === 'ihk (n-1)' || h.startsWith('ihk ') || h.startsWith('ihk_')
-    );
+    ),
+    valueIdx: findValueIdx(row, kind),
+  });
 
-    let valueIdx = -1;
-    if (kind === 'NK0') {
-      valueIdx = row.findIndex(
-        (h) =>
-          h === 'nk0=sbh2022' ||
-          h === 'nk0=sbh' ||
-          h === 'nk0' ||
-          h.startsWith('nk0')
-      );
-    } else if (kind === 'NK_PREV') {
-      valueIdx = row.findIndex((h) => isNkPrevHeader(h));
-    } else {
-      valueIdx = row.findIndex((h) => isRhCurrentHeader(h));
-    }
-
-    if ((codeIdx !== -1 || nameIdx !== -1) && valueIdx !== -1) {
-      return { headerIndex: i, codeIdx, nameIdx, flagIdx, valueIdx, kuesIdx, regionCodeIdx, ihkIdx };
+  // Pass 1: single header row
+  for (let i = 0; i < normalizedRows.length; i++) {
+    const m = extractMeta(normalizedRows[i]);
+    if ((m.codeIdx !== -1 || m.nameIdx !== -1) && m.valueIdx !== -1) {
+      return { headerIndex: i, ...m };
     }
   }
 
+  // Pass 2: 2-row merged header (e.g. "Kode Komoditas" on row i, "RH" on row i+1)
+  for (let i = 0; i < normalizedRows.length - 1; i++) {
+    const top = normalizedRows[i];
+    const bot = normalizedRows[i + 1];
+    const maxLen = Math.max(top.length, bot.length);
+    const merged: string[] = [];
+    for (let c = 0; c < maxLen; c++) {
+      const a = top[c] ?? '';
+      const b = bot[c] ?? '';
+      merged.push(a && b ? `${a} ${b}` : a || b);
+    }
+    const mTop = extractMeta(top);
+    const mBot = extractMeta(bot);
+    const mMerged = extractMeta(merged);
+    const codeIdx = mBot.codeIdx !== -1 ? mBot.codeIdx : mTop.codeIdx !== -1 ? mTop.codeIdx : mMerged.codeIdx;
+    const nameIdx = mBot.nameIdx !== -1 ? mBot.nameIdx : mTop.nameIdx !== -1 ? mTop.nameIdx : mMerged.nameIdx;
+    const valueIdx = mBot.valueIdx !== -1 ? mBot.valueIdx : mTop.valueIdx !== -1 ? mTop.valueIdx : mMerged.valueIdx;
+    if ((codeIdx !== -1 || nameIdx !== -1) && valueIdx !== -1) {
+      return {
+        headerIndex: i + 1,
+        codeIdx,
+        nameIdx,
+        flagIdx: mBot.flagIdx !== -1 ? mBot.flagIdx : mTop.flagIdx,
+        valueIdx,
+        kuesIdx: mBot.kuesIdx !== -1 ? mBot.kuesIdx : mTop.kuesIdx,
+        regionCodeIdx: mBot.regionCodeIdx !== -1 ? mBot.regionCodeIdx : mTop.regionCodeIdx,
+        ihkIdx: mBot.ihkIdx !== -1 ? mBot.ihkIdx : mTop.ihkIdx,
+      };
+    }
+  }
+
+  // Friendly diagnostic when user uploads the wrong template (e.g. Respondent table into RH Komoditas)
+  const looksLikeRespondent = normalizedRows.some((r) => r.includes('nama responden'));
+  if (looksLikeRespondent && kind !== 'NK0') {
+    throw new Error(
+      'File ini tampaknya adalah Tabel Harga per Responden (bukan Tabel RH/NK per Komoditas). Silakan unggah melalui tab "2. Harga Responden (M / DM / B)".'
+    );
+  }
+
+  let sampleHeaders: string[] = [];
+  for (let i = 0; i < normalizedRows.length; i++) {
+    const rawCells = (rows[i] ?? [])
+      .map((c) => String(c ?? '').replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+    const norm = normalizedRows[i];
+    if (norm.some((h) => isCodeHeader(h) || isNameHeader(h))) {
+      sampleHeaders = rawCells;
+      break;
+    }
+    if (sampleHeaders.length === 0 && rawCells.length >= 2) {
+      sampleHeaders = rawCells;
+    }
+  }
+  const headerHint =
+    sampleHeaders.length > 0
+      ? ` Kolom terdeteksi: ${sampleHeaders.slice(0, 8).map((h) => `"${h}"`).join(', ')}.`
+      : '';
+
   if (kind === 'NK0') {
-    throw new Error('Header kolom "Kel"/"Kode Komoditas" dan "NK0=SBH2022"/"NK0" tidak ditemukan pada file.');
+    throw new Error(
+      `Header kolom "Kel"/"Kode Komoditas" dan "NK0=SBH2022"/"NK0" tidak ditemukan pada file.${headerHint}`
+    );
   }
   throw new Error(
     kind === 'NK_PREV'
-      ? 'Header kolom "Kode Komoditas" dan "NK" tidak ditemukan pada file.'
-      : 'Header kolom "Kode Komoditas" dan "RH" tidak ditemukan pada file.'
+      ? `Header kolom "Kode Komoditas" dan "NK" tidak ditemukan pada file.${headerHint}`
+      : `Header kolom "Kode Komoditas" dan "RH" tidak ditemukan pada file.${headerHint}`
   );
 }
 

@@ -227,7 +227,7 @@ export const UpdateDataView: React.FC<UpdateDataViewProps> = ({
     else setRhError(null);
 
     try {
-      const rows = await readSpreadsheetRows(fileOrText, fileName);
+      const rows = await readSpreadsheetRows(fileOrText, fileName, { hint: kind });
       const { effectiveInputs, effectiveNodes } =
         kind === 'NK0'
           ? { effectiveInputs: kabKotaInputs[targetRegion] ?? {}, effectiveNodes: allNodes }
@@ -723,9 +723,9 @@ export const UpdateDataView: React.FC<UpdateDataViewProps> = ({
             </label>
 
             {nk0Error && (
-              <div className="mt-2 rounded border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-800 flex items-center gap-1.5">
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">{nk0Error}</span>
+              <div className="mt-2 rounded border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-800 flex items-start gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                <span className="break-words">{nk0Error}</span>
               </div>
             )}
 
@@ -816,9 +816,9 @@ export const UpdateDataView: React.FC<UpdateDataViewProps> = ({
             </label>
 
             {nkError && (
-              <div className="mt-2 rounded border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-800 flex items-center gap-1.5">
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">{nkError}</span>
+              <div className="mt-2 rounded border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-800 flex items-start gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                <span className="break-words">{nkError}</span>
               </div>
             )}
 
@@ -917,9 +917,9 @@ export const UpdateDataView: React.FC<UpdateDataViewProps> = ({
             </div>
 
             {rhError && (
-              <div className="mt-2 rounded border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-800 flex items-center gap-1.5">
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">{rhError}</span>
+              <div className="mt-2 rounded border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-800 flex items-start gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                <span className="break-words">{rhError}</span>
               </div>
             )}
 

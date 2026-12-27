@@ -363,7 +363,7 @@ export const PusatUploadView: React.FC<PusatUploadViewProps> = ({
     setRespErrorMsg(null);
     setRespSuccessMsg(null);
     try {
-      const rawRows = await readSpreadsheetRows(fileOrText, fileName);
+      const rawRows = await readSpreadsheetRows(fileOrText, fileName, { hint: 'RESPONDENT' });
       const parsed = parseRespondentObservations(rawRows, freq, selectedRegion);
       const observations = autoFillEmptyRh100
         ? parsed.map((o) => (o.priceRelative === null ? { ...o, priceRelative: 100 } : o))
