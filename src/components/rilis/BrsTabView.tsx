@@ -20,17 +20,14 @@ interface BrsTabViewProps {
 
 type BrsSubTab = 'komoditas' | 'tabel_kelompok' | 'kabkota';
 type SortField = 'kodeKota' | 'namaKota' | 'ihk' | 'infMom' | 'infYtd' | 'infYoy';
+type CommodityMetric = 'MOM' | 'YTD' | 'YOY';
 type CommoditySortField =
   | 'kodeKomoditas'
   | 'namaKomoditas'
   | 'kelompokKode'
   | 'ihk'
-  | 'infMom'
-  | 'andilMom'
-  | 'infYtd'
-  | 'andilYtd'
-  | 'infYoy'
-  | 'andilYoy';
+  | 'inf'
+  | 'andil';
 
 const COMMODITY_ASC_KEYS: CommoditySortField[] = [
   'kodeKomoditas',
@@ -38,8 +35,42 @@ const COMMODITY_ASC_KEYS: CommoditySortField[] = [
   'kelompokKode',
 ];
 
+function getMetricLabel(metric: CommodityMetric): string {
+  switch (metric) {
+    case 'MOM':
+      return 'MtM';
+    case 'YTD':
+      return 'YtD';
+    case 'YOY':
+      return 'YoY';
+  }
+}
+
+function getMetricInf(r: RilisInflasiRecord, metric: CommodityMetric): number {
+  switch (metric) {
+    case 'MOM':
+      return r.infMom;
+    case 'YTD':
+      return r.infYtd;
+    case 'YOY':
+      return r.infYoy;
+  }
+}
+
+function getMetricAndil(r: RilisInflasiRecord, metric: CommodityMetric): number {
+  switch (metric) {
+    case 'MOM':
+      return r.andilMom;
+    case 'YTD':
+      return r.andilYtd;
+    case 'YOY':
+      return r.andilYoy;
+  }
+}
+
 function sortCommodityRows(
   rows: RilisInflasiRecord[],
+  metric: CommodityMetric,
   sortKey: CommoditySortField,
   sortDir: TableSortDirection
 ): RilisInflasiRecord[] {
@@ -59,15 +90,26 @@ function sortCommodityRows(
       if (cmp !== 0) return sortDir === 'asc' ? cmp : -cmp;
       return a.namaKomoditas.localeCompare(b.namaKomoditas, 'id');
     }
-    const va = a[sortKey];
-    const vb = b[sortKey];
+    const va =
+      sortKey === 'ihk'
+        ? a.ihk
+        : sortKey === 'inf'
+        ? getMetricInf(a, metric)
+        : getMetricAndil(a, metric);
+    const vb =
+      sortKey === 'ihk'
+        ? b.ihk
+        : sortKey === 'inf'
+        ? getMetricInf(b, metric)
+        : getMetricAndil(b, metric);
     const diff = sortDir === 'desc' ? vb - va : va - vb;
     if (Math.abs(diff) > 1e-12) return diff;
     return a.namaKomoditas.localeCompare(b.namaKomoditas, 'id');
   });
 }
 
-function getCommoditySortLabel(key: CommoditySortField): string {
+function getCommoditySortLabel(key: CommoditySortField, metric: CommodityMetric): string {
+  const m = getMetricLabel(metric);
   switch (key) {
     case 'kodeKomoditas':
       return 'Kode';
@@ -77,32 +119,24 @@ function getCommoditySortLabel(key: CommoditySortField): string {
       return 'Kelompok';
     case 'ihk':
       return 'IHK';
-    case 'infMom':
-      return 'Inf MtM';
-    case 'andilMom':
-      return 'Andil MtM';
-    case 'infYtd':
-      return 'Inf YtD';
-    case 'andilYtd':
-      return 'Andil YtD';
-    case 'infYoy':
-      return 'Inf YoY';
-    case 'andilYoy':
-      return 'Andil YoY';
+    case 'inf':
+      return `Inf ${m}`;
+    case 'andil':
+      return `Andil ${m}`;
   }
 }
 
 const ANDIL_HIGHLIGHT_THRESHOLD = 0.01 - 1e-9;
 const ANDIL_NEG_HIGHLIGHT_THRESHOLD = -0.01 - 1e-9;
 
-function getAndilHighlightCellClass(val: number, emphasize: boolean): string {
+function getAndilHighlightCellClass(val: number): string {
   if (val >= ANDIL_HIGHLIGHT_THRESHOLD) {
     return 'bg-amber-200/75 text-rose-800 font-bold';
   }
   if (val < ANDIL_NEG_HIGHLIGHT_THRESHOLD) {
     return 'bg-emerald-200/75 text-emerald-900 font-bold';
   }
-  return `${emphasize ? 'font-bold' : 'font-medium'} ${valueTextClass(val)}`;
+  return `font-bold ${valueTextClass(val)}`;
 }
 
 function formatBpsNumber(val: number | null): string {
@@ -126,26 +160,25 @@ function valueTextClass(val: number): string {
 
 export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
   const [activeSubTab, setActiveSubTab] = useState<BrsSubTab>('komoditas');
+  const [commodityMetric, setCommodityMetric] = useState<CommodityMetric>(
+    filter.indicator === 'MOM' ? 'MOM' : 'YOY'
+  );
   const [selectedKelompok, setSelectedKelompok] = useState<string>('ALL');
   const [commodityLimit, setCommodityLimit] = useState<'5' | '10' | '20' | '50' | 'ALL'>('ALL');
   const [commoditySearch, setCommoditySearch] = useState('');
   const [kabSearch, setKabSearch] = useState('');
 
-  const defaultCommoditySortKey: CommoditySortField =
-    filter.indicator === 'MOM' ? 'andilMom' : 'andilYoy';
-
   const commoditySort = useTableSort<CommoditySortField>({
-    initialKey: defaultCommoditySortKey,
+    initialKey: 'andil',
     initialDir: 'desc',
     ascByDefaultKeys: COMMODITY_ASC_KEYS,
   });
 
-  const { setSort: setCommoditySort } = commoditySort;
-
   useEffect(() => {
-    const key: CommoditySortField = filter.indicator === 'MOM' ? 'andilMom' : 'andilYoy';
-    setCommoditySort(key, 'desc');
-  }, [filter.indicator, setCommoditySort]);
+    setCommodityMetric(filter.indicator === 'MOM' ? 'MOM' : 'YOY');
+  }, [filter.indicator]);
+
+  const metricLabel = getMetricLabel(commodityMetric);
 
   const kabSort = useTableSort<SortField>({
     initialKey: 'infYoy',
@@ -265,8 +298,14 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
   }, [allCommodities, effectiveKelompok, commoditySearch]);
 
   const sortedCommodities = useMemo(
-    () => sortCommodityRows(matchingCommodities, commoditySort.sortKey, commoditySort.sortDir),
-    [matchingCommodities, commoditySort.sortKey, commoditySort.sortDir]
+    () =>
+      sortCommodityRows(
+        matchingCommodities,
+        commodityMetric,
+        commoditySort.sortKey,
+        commoditySort.sortDir
+      ),
+    [matchingCommodities, commodityMetric, commoditySort.sortKey, commoditySort.sortDir]
   );
 
   const visibleCommodities = useMemo(
@@ -281,19 +320,12 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
     let pos = 0;
     let neg = 0;
     for (const r of matchingCommodities) {
-      const hasPos =
-        r.andilMom >= ANDIL_HIGHLIGHT_THRESHOLD ||
-        r.andilYtd >= ANDIL_HIGHLIGHT_THRESHOLD ||
-        r.andilYoy >= ANDIL_HIGHLIGHT_THRESHOLD;
-      const hasNeg =
-        r.andilMom < ANDIL_NEG_HIGHLIGHT_THRESHOLD ||
-        r.andilYtd < ANDIL_NEG_HIGHLIGHT_THRESHOLD ||
-        r.andilYoy < ANDIL_NEG_HIGHLIGHT_THRESHOLD;
-      if (hasPos) pos += 1;
-      if (hasNeg) neg += 1;
+      const val = getMetricAndil(r, commodityMetric);
+      if (val >= ANDIL_HIGHLIGHT_THRESHOLD) pos += 1;
+      else if (val < ANDIL_NEG_HIGHLIGHT_THRESHOLD) neg += 1;
     }
     return { pos, neg };
-  }, [matchingCommodities]);
+  }, [matchingCommodities, commodityMetric]);
 
   const sortedKabKotaRows = useMemo(() => {
     const q = kabSearch.trim().toLowerCase();
@@ -334,26 +366,22 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
       r.kelompokKode,
       r.kelompokNama,
       Number(r.ihk.toFixed(2)),
-      Number(r.infMom.toFixed(2)),
-      Number(r.andilMom.toFixed(4)),
-      Number(r.infYtd.toFixed(2)),
-      Number(r.andilYtd.toFixed(4)),
-      Number(r.infYoy.toFixed(2)),
-      Number(r.andilYoy.toFixed(4)),
+      Number(getMetricInf(r, commodityMetric).toFixed(2)),
+      Number(getMetricAndil(r, commodityMetric).toFixed(4)),
     ]);
     const kelompokSuffix = selectedKelompokMeta ? `_Kel_${selectedKelompokMeta.kelompokKode}` : '';
     const kelompokInfo = selectedKelompokMeta
       ? ` · Kelompok: ${selectedKelompokMeta.kelompokKode} — ${selectedKelompokMeta.kelompokNama}`
       : ' · Semua Kelompok';
     const searchInfo = commoditySearch.trim() ? ` · Pencarian: "${commoditySearch.trim()}"` : '';
-    const sortInfo = ` · Urut: ${getCommoditySortLabel(commoditySort.sortKey)} (${
+    const sortInfo = ` · Urut: ${getCommoditySortLabel(commoditySort.sortKey, commodityMetric)} (${
       commoditySort.sortDir === 'asc' ? 'Naik' : 'Turun'
     })`;
     exportTableToXlsx({
-      fileName: `BRS_Andil_Komoditas_${activeRegion}${kelompokSuffix}_${filter.tahun}_${filter.bulan}.xlsx`,
-      sheetName: 'BRS_Andil_Komoditas',
-      title: `BRS — ANDIL KOMODITAS TOTAL (${activeRegionLabel})`,
-      subtitle: `Periode: ${periodLabel}${sortInfo}${kelompokInfo}${searchInfo}`,
+      fileName: `BRS_Andil_Komoditas_${metricLabel}_${activeRegion}${kelompokSuffix}_${filter.tahun}_${filter.bulan}.xlsx`,
+      sheetName: `BRS_Andil_${metricLabel}`,
+      title: `BRS — ANDIL KOMODITAS TOTAL ${metricLabel.toUpperCase()} (${activeRegionLabel})`,
+      subtitle: `Periode: ${periodLabel} · Indikator: ${metricLabel}${sortInfo}${kelompokInfo}${searchInfo}`,
       headers: [
         'No',
         'Kode Komoditas',
@@ -361,12 +389,8 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
         'Kode Kelompok',
         'Kelompok Pengeluaran',
         'IHK',
-        'Inf MtM (%)',
-        'Andil MtM',
-        'Inf YtD (%)',
-        'Andil YtD',
-        'Inf YoY (%)',
-        'Andil YoY',
+        `Inf ${metricLabel} (%)`,
+        `Andil ${metricLabel}`,
       ],
       rows,
     });
@@ -581,7 +605,7 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
       {activeSubTab === 'komoditas' && (
         <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
           <CompactToolbar
-            title={`Andil Komoditas Total — ${activeRegionLabel}`}
+            title={`Andil Komoditas Total (${metricLabel}) — ${activeRegionLabel}`}
             subtitle={`${periodLabel} · ${
               visibleCommodities.length < matchingCommodities.length
                 ? `${visibleCommodities.length}/${matchingCommodities.length}`
@@ -591,9 +615,36 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
                 ? ` · ${selectedKelompokMeta.kelompokKode} — ${selectedKelompokMeta.kelompokNama}`
                 : ''
             }`}
-            tooltip="Menampilkan seluruh komoditas (andil positif, negatif, dan netral) dalam satu tabel. Klik header kolom mana pun untuk mengurutkan."
+            tooltip="Pilih indikator MtM, YtD, atau YoY untuk melihat inflasi dan andil per komoditas. Klik header kolom mana pun untuk mengurutkan."
             filters={
               <div className="flex flex-wrap items-center gap-2">
+                <div
+                  className="inline-flex h-8 items-center rounded-md border border-slate-300 bg-slate-100 p-0.5"
+                  role="group"
+                  aria-label="Filter indikator MtM, YtD, YoY"
+                >
+                  {(
+                    [
+                      { id: 'MOM', label: 'MtM' },
+                      { id: 'YTD', label: 'YtD' },
+                      { id: 'YOY', label: 'YoY' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={commodityMetric === opt.id}
+                      onClick={() => setCommodityMetric(opt.id)}
+                      className={`h-full rounded px-2.5 text-xs font-bold transition-colors whitespace-nowrap ${
+                        commodityMetric === opt.id
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
                 <select
                   aria-label="Filter kelompok pengeluaran"
                   value={effectiveKelompok}
@@ -653,17 +704,17 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
               <span>
                 Urut:{' '}
                 <strong className="text-slate-900">
-                  {getCommoditySortLabel(commoditySort.sortKey)}
+                  {getCommoditySortLabel(commoditySort.sortKey, commodityMetric)}
                 </strong>{' '}
                 ({commoditySort.sortDir === 'asc' ? 'naik' : 'turun'})
               </span>
               <span className="inline-flex items-center gap-1.5 text-amber-800 font-medium">
                 <span className="inline-block h-2.5 w-2.5 rounded-xs bg-amber-300 border border-amber-500" />
-                Andil ≥ 0,0100 ({highlightCounts.pos})
+                Andil {metricLabel} ≥ 0,0100 ({highlightCounts.pos})
               </span>
               <span className="inline-flex items-center gap-1.5 text-emerald-800 font-medium">
                 <span className="inline-block h-2.5 w-2.5 rounded-xs bg-emerald-300 border border-emerald-500" />
-                Andil &lt; -0,0100 ({highlightCounts.neg})
+                Andil {metricLabel} &lt; -0,0100 ({highlightCounts.neg})
               </span>
             </div>
             <span className="font-medium text-slate-600">
@@ -684,18 +735,14 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
                   {renderCommodityHeader('namaKomoditas', 'Komoditas', 'left')}
                   {renderCommodityHeader('kelompokKode', 'Kelompok', 'left')}
                   {renderCommodityHeader('ihk', 'IHK')}
-                  {renderCommodityHeader('infMom', 'Inf MtM')}
-                  {renderCommodityHeader('andilMom', 'Andil MtM')}
-                  {renderCommodityHeader('infYtd', 'Inf YtD')}
-                  {renderCommodityHeader('andilYtd', 'Andil YtD')}
-                  {renderCommodityHeader('infYoy', 'Inf YoY')}
-                  {renderCommodityHeader('andilYoy', 'Andil YoY')}
+                  {renderCommodityHeader('inf', `Inf ${metricLabel}`)}
+                  {renderCommodityHeader('andil', `Andil ${metricLabel}`)}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {visibleCommodities.length === 0 ? (
                   <tr>
-                    <td colSpan={11} className="px-4 py-8 text-center text-slate-500">
+                    <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
                       {selectedKelompokMeta || commoditySearch.trim()
                         ? 'Tidak ada komoditas yang sesuai filter.'
                         : 'Tidak ada data komoditas pada periode ini.'}
@@ -703,32 +750,22 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
                   </tr>
                 ) : (
                   visibleCommodities.map((r, idx) => {
-                    const hasPosHigh =
-                      r.andilMom >= ANDIL_HIGHLIGHT_THRESHOLD ||
-                      r.andilYtd >= ANDIL_HIGHLIGHT_THRESHOLD ||
-                      r.andilYoy >= ANDIL_HIGHLIGHT_THRESHOLD;
-                    const hasNegHigh =
-                      r.andilMom < ANDIL_NEG_HIGHLIGHT_THRESHOLD ||
-                      r.andilYtd < ANDIL_NEG_HIGHLIGHT_THRESHOLD ||
-                      r.andilYoy < ANDIL_NEG_HIGHLIGHT_THRESHOLD;
+                    const activeInf = getMetricInf(r, commodityMetric);
+                    const activeAndil = getMetricAndil(r, commodityMetric);
+                    const isPosHigh = activeAndil >= ANDIL_HIGHLIGHT_THRESHOLD;
+                    const isNegHigh = activeAndil < ANDIL_NEG_HIGHLIGHT_THRESHOLD;
 
-                    const rowClass =
-                      hasPosHigh && hasNegHigh
-                        ? 'bg-violet-50/75 hover:bg-violet-100/70'
-                        : hasPosHigh
-                        ? 'bg-amber-50/80 hover:bg-amber-100/75'
-                        : hasNegHigh
-                        ? 'bg-emerald-50/80 hover:bg-emerald-100/75'
-                        : 'hover:bg-slate-50/80';
+                    const rowClass = isPosHigh
+                      ? 'bg-amber-50/80 hover:bg-amber-100/75'
+                      : isNegHigh
+                      ? 'bg-emerald-50/80 hover:bg-emerald-100/75'
+                      : 'hover:bg-slate-50/80';
 
-                    const indexCellClass =
-                      hasPosHigh && hasNegHigh
-                        ? 'text-violet-800 font-semibold shadow-[inset_3px_0_0_#8b5cf6]'
-                        : hasPosHigh
-                        ? 'text-amber-800 font-semibold shadow-[inset_3px_0_0_#f59e0b]'
-                        : hasNegHigh
-                        ? 'text-emerald-800 font-semibold shadow-[inset_3px_0_0_#10b981]'
-                        : 'text-slate-400';
+                    const indexCellClass = isPosHigh
+                      ? 'text-amber-800 font-semibold shadow-[inset_3px_0_0_#f59e0b]'
+                      : isNegHigh
+                      ? 'text-emerald-800 font-semibold shadow-[inset_3px_0_0_#10b981]'
+                      : 'text-slate-400';
 
                     return (
                       <tr key={`cmd-${r.kodeKomoditas}`} className={rowClass}>
@@ -740,10 +777,10 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
                         <td className="px-2.5 py-2 font-mono text-slate-500 whitespace-nowrap">
                           {r.kodeKomoditas}
                         </td>
-                        <td className="px-2.5 py-2 font-semibold text-slate-900 whitespace-normal break-words leading-snug min-w-[140px] max-w-[230px]">
+                        <td className="px-2.5 py-2 font-semibold text-slate-900 whitespace-normal break-words leading-snug min-w-[160px] max-w-[280px]">
                           {r.namaKomoditas}
                         </td>
-                        <td className="px-2.5 py-2 text-[11px] text-slate-600 whitespace-normal break-words leading-snug min-w-[130px] max-w-[195px]">
+                        <td className="px-2.5 py-2 text-[11px] text-slate-600 whitespace-normal break-words leading-snug min-w-[150px] max-w-[260px]">
                           <span className="font-mono font-semibold text-slate-700">
                             {r.kelompokKode}
                           </span>{' '}
@@ -754,48 +791,17 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
                         </td>
                         <td
                           className={`px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap ${valueTextClass(
-                            r.infMom
+                            activeInf
                           )}`}
                         >
-                          {formatSignedPct(r.infMom, 2)}
+                          {formatSignedPct(activeInf, 2)}
                         </td>
                         <td
                           className={`px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap ${getAndilHighlightCellClass(
-                            r.andilMom,
-                            filter.indicator === 'MOM'
+                            activeAndil
                           )}`}
                         >
-                          {formatAndil(r.andilMom, 4)}
-                        </td>
-                        <td
-                          className={`px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap ${valueTextClass(
-                            r.infYtd
-                          )}`}
-                        >
-                          {formatSignedPct(r.infYtd, 2)}
-                        </td>
-                        <td
-                          className={`px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap ${getAndilHighlightCellClass(
-                            r.andilYtd,
-                            false
-                          )}`}
-                        >
-                          {formatAndil(r.andilYtd, 4)}
-                        </td>
-                        <td
-                          className={`px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap ${valueTextClass(
-                            r.infYoy
-                          )}`}
-                        >
-                          {formatSignedPct(r.infYoy, 2)}
-                        </td>
-                        <td
-                          className={`px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap ${getAndilHighlightCellClass(
-                            r.andilYoy,
-                            filter.indicator === 'YOY'
-                          )}`}
-                        >
-                          {formatAndil(r.andilYoy, 4)}
+                          {formatAndil(activeAndil, 4)}
                         </td>
                       </tr>
                     );
