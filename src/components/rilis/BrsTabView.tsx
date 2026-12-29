@@ -12,13 +12,14 @@ import { formatAndil, formatIndex, formatSignedPct } from '../../utils/formatter
 import { exportTableToXlsx } from '../../utils/rilisExcelAndChartExport';
 import { type TableSortDirection, useTableSort } from '../../hooks/useTableSort';
 import { CompactToolbar } from '../ui/CompactToolbar';
+import { BrsNaskahView } from './BrsNaskahView';
 
 interface BrsTabViewProps {
   records: RilisInflasiRecord[];
   filter: GlobalRilisFilter;
 }
 
-type BrsSubTab = 'komoditas' | 'tabel_kelompok' | 'kabkota';
+type BrsSubTab = 'komoditas' | 'tabel_kelompok' | 'kabkota' | 'naskah';
 type SortField = 'kodeKota' | 'namaKota' | 'ihk' | 'infMom' | 'infYtd' | 'infYoy';
 type CommodityMetric = 'MOM' | 'YTD' | 'YOY';
 type CommoditySortField =
@@ -582,6 +583,7 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
             { id: 'komoditas', label: 'Andil Komoditas Total' },
             { id: 'tabel_kelompok', label: 'IHK & Inflasi Kelompok' },
             { id: 'kabkota', label: 'Inflasi Umum Kab/Kota' },
+            { id: 'naskah', label: 'Naskah BRS' },
           ] as const
         ).map((tab) => (
           <button
@@ -1165,6 +1167,17 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
             </table>
           </div>
         </section>
+      )}
+
+      {/* Sub-Tab 4: Naskah BRS */}
+      {activeSubTab === 'naskah' && (
+        <BrsNaskahView
+          records={records}
+          tahun={filter.tahun}
+          bulan={filter.bulan}
+          activeRegion={activeRegion}
+          activeRegionLabel={activeRegionLabel}
+        />
       )}
     </div>
   );

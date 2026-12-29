@@ -1,0 +1,644 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Check, Copy, Download, FileText } from 'lucide-react';
+import type { RilisInflasiRecord } from '../../types/rilisInflasi';
+import {
+  buildPlainTextNaskah,
+  buildWordDocHtml,
+  formatIdAndilTable,
+  formatIdDecimal,
+  generateBrsNaskah,
+  getDefaultNomorBrs,
+} from '../../utils/brsNaskahGenerator';
+import { CompactToolbar } from '../ui/CompactToolbar';
+
+interface BrsNaskahViewProps {
+  records: RilisInflasiRecord[];
+  tahun: number;
+  bulan: number;
+  activeRegion: string;
+  activeRegionLabel: string;
+}
+
+function downloadBlob(content: string, fileName: string, mimeType: string) {
+  const blob = new Blob(['\ufeff', content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export const BrsNaskahView: React.FC<BrsNaskahViewProps> = ({
+  records,
+  tahun,
+  bulan,
+  activeRegion,
+  activeRegionLabel,
+}) => {
+  const [nomorBrs, setNomorBrs] = useState<string>(() => getDefaultNomorBrs(tahun, bulan));
+  const [tanggalRilis, setTanggalRilis] = useState<string>('');
+  const [includeSubKelompok, setIncludeSubKelompok] = useState(true);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setNomorBrs(getDefaultNomorBrs(tahun, bulan));
+    setTanggalRilis('');
+  }, [tahun, bulan]);
+
+  const doc = useMemo(
+    () =>
+      generateBrsNaskah(records, tahun, bulan, activeRegion, activeRegionLabel, {
+        nomorBrs,
+        tanggalRilis,
+      }),
+    [records, tahun, bulan, activeRegion, activeRegionLabel, nomorBrs, tanggalRilis]
+  );
+
+  const handleCopyText = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      window.setTimeout(() => {
+        setCopiedId((prev) => (prev === id ? null : prev));
+      }, 1800);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        document.execCommand('copy');
+        setCopiedId(id);
+        window.setTimeout(() => {
+          setCopiedId((prev) => (prev === id ? null : prev));
+        }, 1800);
+      } finally {
+        document.body.removeChild(textarea);
+      }
+    }
+  };
+
+  const handleDownloadDoc = () => {
+    const html = buildWordDocHtml(doc, includeSubKelompok);
+    downloadBlob(
+      html,
+      `Naskah_BRS_IHK_${activeRegion}_${tahun}_${String(bulan).padStart(2, '0')}.doc`,
+      'application/msword;charset=utf-8'
+    );
+  };
+
+  const handleDownloadTxt = () => {
+    const text = buildPlainTextNaskah(doc, includeSubKelompok);
+    downloadBlob(
+      text,
+      `Naskah_BRS_IHK_${activeRegion}_${tahun}_${String(bulan).padStart(2, '0')}.txt`,
+      'text/plain;charset=utf-8'
+    );
+  };
+
+  const scrollToSection = (id: string) => {
+    const el = document.getElementById(id);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const renderSectionCopyButton = (id: string, text: string, label = 'Salin') => {
+    const isCopied = copiedId === id;
+    return (
+      <button
+        type="button"
+        onClick={() => handleCopyText(id, text)}
+        className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+          isCopied
+            ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+            : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900'
+        }`}
+      >
+        {isCopied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+        <span>{isCopied ? 'Tersalin' : label}</span>
+      </button>
+    );
+  };
+
+  return (
+    <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+      <CompactToolbar
+        title={`Template Naskah BRS — ${doc.regionDisplayName}`}
+        subtitle={`${doc.periodLabel} · Format otomatis sesuai naskah resmi BRS BPS`}
+        tooltip="Seluruh angka, peringkat komoditas, subkelompok, perbandingan antar tahun, dan antarwilayah otomatis ditarik dari data bulan berjalan. Anda dapat menyalin per bagian atau mengunduh versi .DOC (Word) siap edit."
+        filters={
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer select-none whitespace-nowrap">
+              <input
+                type="checkbox"
+                checked={includeSubKelompok}
+                onChange={(e) => setIncludeSubKelompok(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-slate-300 text-orange-600 focus:ring-orange-500"
+              />
+              <span>Sertakan 1.1–1.11</span>
+            </label>
+            <button
+              type="button"
+              onClick={() =>
+                handleCopyText('all', buildPlainTextNaskah(doc, includeSubKelompok))
+              }
+              className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                copiedId === 'all'
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900'
+              }`}
+            >
+              {copiedId === 'all' ? (
+                <Check className="h-3.5 w-3.5" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+              <span>{copiedId === 'all' ? 'Tersalin!' : 'Salin Semua'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadTxt}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap"
+            >
+              <FileText className="h-3.5 w-3.5" />
+              <span>.TXT</span>
+            </button>
+          </div>
+        }
+        primaryAction={{
+          label: 'Download .DOC',
+          icon: <Download className="h-3.5 w-3.5" />,
+          tone: 'secondary',
+          onClick: handleDownloadDoc,
+        }}
+      />
+
+      {/* Editable release metadata & section jump links */}
+      <div className="bg-slate-50 border-b border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-1.5">
+            <label htmlFor="brs-nomor-input" className="text-[11px] font-semibold text-slate-600">
+              No. BRS
+            </label>
+            <input
+              id="brs-nomor-input"
+              type="text"
+              value={nomorBrs}
+              onChange={(e) => setNomorBrs(e.target.value)}
+              placeholder={getDefaultNomorBrs(tahun, bulan)}
+              className="h-7 w-44 rounded border border-slate-300 bg-white px-2 text-xs text-slate-800 focus:border-orange-500 focus:outline-none"
+            />
+          </div>
+          <div className="flex items-center gap-1.5">
+            <label htmlFor="brs-tanggal-input" className="text-[11px] font-semibold text-slate-600">
+              Tgl. Rilis
+            </label>
+            <input
+              id="brs-tanggal-input"
+              type="text"
+              value={tanggalRilis}
+              onChange={(e) => setTanggalRilis(e.target.value)}
+              placeholder={doc.tanggalRilis}
+              className="h-7 w-36 rounded border border-slate-300 bg-white px-2 text-xs text-slate-800 focus:border-orange-500 focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <nav
+          aria-label="Lompat ke bagian naskah"
+          className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold"
+        >
+          {[
+            { id: 'naskah-ringkasan', label: 'Ringkasan' },
+            { id: 'naskah-bag1', label: '1. Kelompok' },
+            ...(includeSubKelompok ? [{ id: 'naskah-subkelompok', label: '1.1–1.11' }] : []),
+            { id: 'naskah-bag2', label: '2. Antar Tahun' },
+            ...(doc.bagian3 ? [{ id: 'naskah-bag3', label: '3. Antarwilayah' }] : []),
+          ].map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => scrollToSection(item.id)}
+              className="rounded border border-slate-200 bg-white px-2 py-0.5 text-slate-600 hover:border-orange-300 hover:text-orange-700 transition-colors"
+            >
+              {item.label}
+            </button>
+          ))}
+        </nav>
+      </div>
+
+      {!doc.hasData ? (
+        <div className="px-6 py-12 text-center text-sm text-slate-500">
+          Belum ada data IHK/inflasi umum untuk <strong>{doc.regionDisplayName}</strong> pada{' '}
+          <strong>{doc.periodLabel}</strong>. Silakan unggah LK BRS terlebih dahulu di Pusat Upload.
+        </div>
+      ) : (
+        <div className="bg-slate-100/70 p-4 sm:p-6">
+          <article className="mx-auto max-w-4xl bg-white border border-slate-200 rounded-md shadow-xs px-6 sm:px-10 py-8 space-y-6 text-slate-800">
+            {/* Document Masthead */}
+            <header className="border-b-2 border-amber-400 pb-4 space-y-1">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <span className="text-xs font-extrabold tracking-widest text-orange-600 uppercase">
+                  Berita Resmi Statistik
+                </span>
+                <span className="text-xs text-slate-500">
+                  {doc.nomorBrs}, {doc.tanggalRilis}
+                </span>
+              </div>
+              <h2 className="text-xl sm:text-2xl font-bold text-orange-600 leading-snug">
+                {doc.judul}
+              </h2>
+              <p className="text-xs font-medium text-slate-700 bg-orange-50/80 border-l-4 border-orange-500 px-3 py-2 mt-2 leading-relaxed">
+                {doc.coverHighlight}
+              </p>
+            </header>
+
+            {/* Ringkasan Eksekutif */}
+            <section id="naskah-ringkasan" className="scroll-mt-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Ringkasan Utama
+                </h3>
+                {renderSectionCopyButton(
+                  'ringkasan',
+                  doc.ringkasanBullets.map((b) => `• ${b}`).join('\n')
+                )}
+              </div>
+              <ul className="space-y-2.5 text-[13.5px] leading-relaxed text-justify list-disc pl-5 marker:text-orange-500">
+                {doc.ringkasanBullets.map((b, i) => (
+                  <li key={`ring-${i}`}>{b}</li>
+                ))}
+              </ul>
+            </section>
+
+            {/* Bagian 1: Indeks Harga Konsumen/Inflasi Menurut Kelompok */}
+            <section id="naskah-bag1" className="scroll-mt-4 space-y-4 pt-2 border-t border-slate-100">
+              <div className="flex items-start justify-between gap-2">
+                <h3 className="text-base font-bold text-orange-600">
+                  1. Indeks Harga Konsumen/Inflasi Menurut Kelompok
+                </h3>
+                {renderSectionCopyButton(
+                  'bag1',
+                  [
+                    '1. Indeks Harga Konsumen/Inflasi Menurut Kelompok',
+                    doc.bagian1Intro,
+                    '',
+                    ...doc.bagian1AfterTabel,
+                  ].join('\n\n')
+                )}
+              </div>
+
+              <p className="text-[13.5px] leading-relaxed text-justify">{doc.bagian1Intro}</p>
+
+              {/* Tabel 1 */}
+              <div className="space-y-1.5">
+                <div className="text-xs font-bold text-orange-600 leading-snug">
+                  Tabel 1 &nbsp; IHK dan Tingkat Inflasi Month to Month (m-to-m), Year to Date
+                  (y-to-d), dan Year on Year (y-on-y) {doc.regionDisplayName} Menurut Kelompok
+                  Pengeluaran (2022=100), {doc.periodLabel}
+                </div>
+                <div className="overflow-x-auto border border-orange-200 rounded-sm">
+                  <table className="w-full min-w-[700px] text-[11px] border-collapse">
+                    <thead>
+                      <tr className="bg-orange-500 text-white">
+                        <th className="px-2.5 py-2 text-left font-bold border-r border-white/25 min-w-[200px]">
+                          Kelompok Pengeluaran
+                        </th>
+                        <th className="px-2 py-2 text-center font-bold border-r border-white/25 leading-tight">
+                          <div>IHK</div>
+                          <div>{doc.prevYearPeriodLabel}</div>
+                        </th>
+                        <th className="px-2 py-2 text-center font-bold border-r border-white/25 leading-tight">
+                          <div>IHK</div>
+                          <div>{doc.periodLabel}</div>
+                        </th>
+                        <th className="px-2 py-2 text-center font-bold border-r border-white/25 leading-tight">
+                          <div>Inflasi m-to-m</div>
+                          <div>{doc.periodLabel}¹⁾ (%)</div>
+                        </th>
+                        <th className="px-2 py-2 text-center font-bold border-r border-white/25 leading-tight">
+                          <div>Inflasi y-to-d</div>
+                          <div>{doc.periodLabel}²⁾ (%)</div>
+                        </th>
+                        <th className="px-2 py-2 text-center font-bold border-r border-white/25 leading-tight">
+                          <div>Inflasi y-on-y</div>
+                          <div>{doc.periodLabel}³⁾ (%)</div>
+                        </th>
+                        <th className="px-2 py-2 text-center font-bold border-r border-white/25 leading-tight">
+                          <div>Andil m-to-m</div>
+                          <div>{doc.periodLabel} (%)</div>
+                        </th>
+                        <th className="px-2 py-2 text-center font-bold leading-tight">
+                          <div>Andil y-on-y</div>
+                          <div>{doc.periodLabel} (%)</div>
+                        </th>
+                      </tr>
+                      <tr className="bg-orange-100/80 text-slate-700 text-[10px] font-semibold">
+                        <th className="px-2 py-0.5 text-center">(1)</th>
+                        <th className="px-2 py-0.5 text-center">(2)</th>
+                        <th className="px-2 py-0.5 text-center">(3)</th>
+                        <th className="px-2 py-0.5 text-center">(4)</th>
+                        <th className="px-2 py-0.5 text-center">(5)</th>
+                        <th className="px-2 py-0.5 text-center">(6)</th>
+                        <th className="px-2 py-0.5 text-center">(7)</th>
+                        <th className="px-2 py-0.5 text-center">(8)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-amber-200/70">
+                      {doc.tabel1.umum && (
+                        <tr className="bg-white font-bold text-slate-900 border-b border-amber-300/80">
+                          <td className="px-2.5 py-1.5">{doc.tabel1.umum.kelompokNama}</td>
+                          <td className="px-2 py-1.5 text-right font-mono tabular-nums">
+                            {formatIdDecimal(doc.tabel1.umum.ihkPrevYear, 2)}
+                          </td>
+                          <td className="px-2 py-1.5 text-right font-mono tabular-nums">
+                            {formatIdDecimal(doc.tabel1.umum.ihkCurr, 2)}
+                          </td>
+                          <td className="px-2 py-1.5 text-right font-mono tabular-nums">
+                            {formatIdDecimal(doc.tabel1.umum.infMom, 2)}
+                          </td>
+                          <td className="px-2 py-1.5 text-right font-mono tabular-nums">
+                            {formatIdDecimal(doc.tabel1.umum.infYtd, 2)}
+                          </td>
+                          <td className="px-2 py-1.5 text-right font-mono tabular-nums">
+                            {formatIdDecimal(doc.tabel1.umum.infYoy, 2)}
+                          </td>
+                          <td className="px-2 py-1.5 text-right font-mono tabular-nums">
+                            {formatIdAndilTable(doc.tabel1.umum.andilMom)}
+                          </td>
+                          <td className="px-2 py-1.5 text-right font-mono tabular-nums">
+                            {formatIdAndilTable(doc.tabel1.umum.andilYoy)}
+                          </td>
+                        </tr>
+                      )}
+                      {doc.tabel1.rows.map((r, idx) => (
+                        <tr
+                          key={`nt1-${r.kelompokKode}`}
+                          className={idx % 2 === 0 ? 'bg-amber-50/75' : 'bg-white'}
+                        >
+                          <td className="px-2.5 py-1.5 leading-snug">{r.kelompokNama}</td>
+                          <td className="px-2 py-1.5 text-right font-mono tabular-nums">
+                            {formatIdDecimal(r.ihkPrevYear, 2)}
+                          </td>
+                          <td className="px-2 py-1.5 text-right font-mono tabular-nums">
+                            {formatIdDecimal(r.ihkCurr, 2)}
+                          </td>
+                          <td className="px-2 py-1.5 text-right font-mono tabular-nums">
+                            {formatIdDecimal(r.infMom, 2)}
+                          </td>
+                          <td className="px-2 py-1.5 text-right font-mono tabular-nums">
+                            {formatIdDecimal(r.infYtd, 2)}
+                          </td>
+                          <td className="px-2 py-1.5 text-right font-mono tabular-nums">
+                            {formatIdDecimal(r.infYoy, 2)}
+                          </td>
+                          <td className="px-2 py-1.5 text-right font-mono tabular-nums">
+                            {formatIdAndilTable(r.andilMom)}
+                          </td>
+                          <td className="px-2 py-1.5 text-right font-mono tabular-nums">
+                            {formatIdAndilTable(r.andilYoy)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="text-[10.5px] leading-snug text-slate-600 space-y-0.5 pt-1">
+                  <div className="font-semibold text-slate-700">Keterangan:</div>
+                  <div>
+                    ¹⁾ Persentase perubahan IHK {doc.periodLabel} terhadap IHK{' '}
+                    {doc.prevMonthPeriodLabel}
+                  </div>
+                  <div>
+                    ²⁾ Persentase perubahan IHK {doc.periodLabel} terhadap IHK Desember{' '}
+                    {doc.prevYear}
+                  </div>
+                  <div>
+                    ³⁾ Persentase perubahan IHK {doc.periodLabel} terhadap IHK{' '}
+                    {doc.prevYearPeriodLabel}
+                  </div>
+                  <div>~0 = Data sangat kecil mendekati nol</div>
+                </div>
+              </div>
+
+              <div className="space-y-3 text-[13.5px] leading-relaxed text-justify">
+                {doc.bagian1AfterTabel.map((p, idx) => (
+                  <p key={`b1a-${idx}`}>{p}</p>
+                ))}
+              </div>
+            </section>
+
+            {/* Sub-bagian 1.1 – 1.11 */}
+            {includeSubKelompok && doc.subBagianKelompok.length > 0 && (
+              <section id="naskah-subkelompok" className="scroll-mt-4 space-y-5 pt-2 border-t border-slate-100">
+                {doc.subBagianKelompok.map((sub) => (
+                  <div key={`sub-${sub.kode}`} className="space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <h4 className="text-[14px] font-bold text-orange-600">
+                        {sub.nomor}. {sub.judul}
+                      </h4>
+                      {renderSectionCopyButton(
+                        `sub-${sub.kode}`,
+                        [`${sub.nomor}. ${sub.judul}`, ...sub.paragraphs].join('\n')
+                      )}
+                    </div>
+                    <div className="space-y-2 text-[13.5px] leading-relaxed text-justify">
+                      {sub.paragraphs.map((p, i) => (
+                        <p key={`sub-${sub.kode}-p${i}`}>{p}</p>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </section>
+            )}
+
+            {/* Bagian 2: Perbandingan Inflasi Antar Tahun */}
+            <section id="naskah-bag2" className="scroll-mt-4 space-y-3 pt-2 border-t border-slate-100">
+              <div className="flex items-start justify-between gap-2">
+                <h3 className="text-base font-bold text-orange-600">
+                  2. Perbandingan Inflasi Antar Tahun
+                </h3>
+                {renderSectionCopyButton(
+                  'bag2',
+                  ['2. Perbandingan Inflasi Antar Tahun', doc.bagian2.intro].join('\n')
+                )}
+              </div>
+              <p className="text-[13.5px] leading-relaxed text-justify">{doc.bagian2.intro}</p>
+
+              <div className="space-y-1.5">
+                <div className="text-xs font-bold text-orange-600 leading-snug">
+                  Tabel 2 &nbsp; Tingkat Inflasi Month to Month (m-to-m), Year to Date (y-to-d), dan
+                  Year on Year (y-on-y) {doc.regionDisplayName}, {doc.bagian2.years[0]}–
+                  {doc.bagian2.years[2]} (Persen)
+                </div>
+                <div className="overflow-x-auto border border-orange-200 rounded-sm">
+                  <table className="w-full min-w-[420px] text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-orange-500 text-white">
+                        <th className="px-3 py-2 text-left font-bold border-r border-white/25">
+                          Tingkat Inflasi
+                        </th>
+                        {doc.bagian2.years.map((y, idx) => (
+                          <th
+                            key={`t2y-${y}`}
+                            className={`px-3 py-2 text-right font-bold w-28 ${
+                              idx < 2 ? 'border-r border-white/25' : ''
+                            }`}
+                          >
+                            {y}
+                          </th>
+                        ))}
+                      </tr>
+                      <tr className="bg-orange-100/80 text-slate-700 text-[10.5px] font-semibold">
+                        <th className="px-3 py-0.5 text-center">(1)</th>
+                        <th className="px-3 py-0.5 text-center">(2)</th>
+                        <th className="px-3 py-0.5 text-center">(3)</th>
+                        <th className="px-3 py-0.5 text-center">(4)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-amber-200/70">
+                      {doc.bagian2.rows.map((row, idx) => (
+                        <tr
+                          key={`t2r-${row.label}`}
+                          className={idx % 2 === 0 ? 'bg-amber-50/75' : 'bg-white'}
+                        >
+                          <td className="px-3 py-1.5 font-medium">{row.label}</td>
+                          {row.values.map((v, vi) => (
+                            <td
+                              key={`t2v-${row.label}-${vi}`}
+                              className="px-3 py-1.5 text-right font-mono tabular-nums"
+                            >
+                              {formatIdDecimal(v, 2)}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </section>
+
+            {/* Bagian 3: Antarwilayah Cakupan IHK */}
+            {doc.bagian3 && (
+              <section id="naskah-bag3" className="scroll-mt-4 space-y-3 pt-2 border-t border-slate-100">
+                <div className="flex items-start justify-between gap-2">
+                  <h3 className="text-base font-bold text-orange-600">
+                    3. Indeks Harga Konsumen dan Inflasi Antarwilayah Cakupan IHK
+                  </h3>
+                  {renderSectionCopyButton(
+                    'bag3',
+                    [
+                      '3. Indeks Harga Konsumen dan Inflasi Antarwilayah Cakupan IHK',
+                      doc.bagian3.intro,
+                    ].join('\n')
+                  )}
+                </div>
+                <p className="text-[13.5px] leading-relaxed text-justify">{doc.bagian3.intro}</p>
+
+                <div className="space-y-1.5">
+                  <div className="text-xs font-bold text-orange-600 leading-snug">
+                    Tabel 3 &nbsp; Perbandingan IHK dan Tingkat Inflasi Kabupaten/Kota Cakupan IHK
+                    di Provinsi Kalimantan Barat (2022=100), {doc.periodLabel}
+                  </div>
+                  <div className="overflow-x-auto border border-orange-200 rounded-sm">
+                    <table className="w-full min-w-[540px] text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-orange-500 text-white">
+                          <th
+                            rowSpan={2}
+                            className="px-3 py-2 text-left font-bold align-middle border-r border-white/25"
+                          >
+                            KABUPATEN/KOTA
+                          </th>
+                          <th
+                            colSpan={4}
+                            className="px-3 py-1.5 text-center font-bold border-b border-white/25"
+                          >
+                            {doc.periodLabel}
+                          </th>
+                        </tr>
+                        <tr className="bg-orange-500 text-white text-[11px]">
+                          <th className="px-2.5 py-1.5 text-center font-bold border-r border-white/25">
+                            IHK
+                          </th>
+                          <th className="px-2.5 py-1.5 text-center font-bold border-r border-white/25">
+                            Inflasi m-to-m (%)
+                          </th>
+                          <th className="px-2.5 py-1.5 text-center font-bold border-r border-white/25">
+                            Inflasi y-on-y (%)
+                          </th>
+                          <th className="px-2.5 py-1.5 text-center font-bold">
+                            Inflasi y-to-d (%)
+                          </th>
+                        </tr>
+                        <tr className="bg-orange-100/80 text-slate-700 text-[10.5px] font-semibold">
+                          <th className="px-3 py-0.5 text-center">(1)</th>
+                          <th className="px-2.5 py-0.5 text-center">(2)</th>
+                          <th className="px-2.5 py-0.5 text-center">(3)</th>
+                          <th className="px-2.5 py-0.5 text-center">(4)</th>
+                          <th className="px-2.5 py-0.5 text-center">(5)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-amber-200/70">
+                        {doc.bagian3.rows.map((r, idx) => (
+                          <tr
+                            key={`t3-${r.kodeKota}`}
+                            className={idx % 2 === 0 ? 'bg-amber-50/75' : 'bg-white'}
+                          >
+                            <td className="px-3 py-1.5 font-medium">
+                              {r.no}. {r.namaTabel} {r.footnote}
+                            </td>
+                            <td className="px-2.5 py-1.5 text-right font-mono tabular-nums">
+                              {formatIdDecimal(r.ihk, 2)}
+                            </td>
+                            <td className="px-2.5 py-1.5 text-right font-mono tabular-nums">
+                              {formatIdDecimal(r.infMom, 2)}
+                            </td>
+                            <td className="px-2.5 py-1.5 text-right font-mono tabular-nums">
+                              {formatIdDecimal(r.infYoy, 2)}
+                            </td>
+                            <td className="px-2.5 py-1.5 text-right font-mono tabular-nums">
+                              {formatIdDecimal(r.infYtd, 2)}
+                            </td>
+                          </tr>
+                        ))}
+                        {doc.bagian3.provRow && (
+                          <tr className="bg-orange-200/70 font-bold text-slate-900">
+                            <td className="px-3 py-2">{doc.bagian3.provRow.namaTabel}</td>
+                            <td className="px-2.5 py-2 text-right font-mono tabular-nums">
+                              {formatIdDecimal(doc.bagian3.provRow.ihk, 2)}
+                            </td>
+                            <td className="px-2.5 py-2 text-right font-mono tabular-nums">
+                              {formatIdDecimal(doc.bagian3.provRow.infMom, 2)}
+                            </td>
+                            <td className="px-2.5 py-2 text-right font-mono tabular-nums">
+                              {formatIdDecimal(doc.bagian3.provRow.infYoy, 2)}
+                            </td>
+                            <td className="px-2.5 py-2 text-right font-mono tabular-nums">
+                              {formatIdDecimal(doc.bagian3.provRow.infYtd, 2)}
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="text-[10.5px] leading-snug text-slate-600 space-y-0.5 pt-1">
+                    <div className="font-semibold text-slate-700">Keterangan:</div>
+                    {doc.bagian3.footnotes.map((fn, i) => (
+                      <div key={`t3fn-${i}`}>{fn}</div>
+                    ))}
+                  </div>
+                </div>
+              </section>
+            )}
+          </article>
+        </div>
+      )}
+    </section>
+  );
+};
