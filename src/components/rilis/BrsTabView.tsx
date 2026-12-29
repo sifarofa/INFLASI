@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, Download } from 'lucide-react';
 import type { GlobalRilisFilter, RilisInflasiRecord } from '../../types/rilisInflasi';
 import {
@@ -10,7 +10,7 @@ import {
 import { formatFullBulanTahun, KALBAR_PROVINCE_CODE } from '../../utils/rilisInflasiParser';
 import { formatAndil, formatIndex, formatSignedPct } from '../../utils/formatters';
 import { exportTableToXlsx } from '../../utils/rilisExcelAndChartExport';
-import { useTableSort } from '../../hooks/useTableSort';
+import { type TableSortDirection, useTableSort } from '../../hooks/useTableSort';
 import { CompactToolbar } from '../ui/CompactToolbar';
 import { useRilisAppearance } from './RilisAppearanceContext';
 
@@ -21,6 +21,49 @@ interface BrsTabViewProps {
 
 type BrsSubTab = 'komoditas' | 'kelompok' | 'kabkota';
 type SortField = 'kodeKota' | 'namaKota' | 'ihk' | 'infMom' | 'infYtd' | 'infYoy';
+type CommoditySortField = 'namaKomoditas' | 'infMom' | 'andilMom' | 'infYoy' | 'andilYoy';
+
+const INF_ASC_KEYS: CommoditySortField[] = ['namaKomoditas'];
+const DEF_ASC_KEYS: CommoditySortField[] = [
+  'namaKomoditas',
+  'infMom',
+  'andilMom',
+  'infYoy',
+  'andilYoy',
+];
+
+function sortCommodityDrivers(
+  rows: RilisInflasiRecord[],
+  sortKey: CommoditySortField,
+  sortDir: TableSortDirection
+): RilisInflasiRecord[] {
+  return [...rows].sort((a, b) => {
+    if (sortKey === 'namaKomoditas') {
+      const cmp = a.namaKomoditas.localeCompare(b.namaKomoditas, 'id');
+      return sortDir === 'asc' ? cmp : -cmp;
+    }
+    const va = a[sortKey];
+    const vb = b[sortKey];
+    const diff = sortDir === 'desc' ? vb - va : va - vb;
+    if (Math.abs(diff) > 1e-12) return diff;
+    return a.namaKomoditas.localeCompare(b.namaKomoditas, 'id');
+  });
+}
+
+function getCommoditySortLabel(key: CommoditySortField): string {
+  switch (key) {
+    case 'namaKomoditas':
+      return 'Komoditas';
+    case 'infMom':
+      return 'Inf MtM';
+    case 'andilMom':
+      return 'Andil MtM';
+    case 'infYoy':
+      return 'Inf YoY';
+    case 'andilYoy':
+      return 'Andil YoY';
+  }
+}
 
 function valueTextClass(val: number): string {
   if (val > 1e-6) return 'text-rose-700 font-semibold';
@@ -31,9 +74,34 @@ function valueTextClass(val: number): string {
 export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
   const { config } = useRilisAppearance();
   const [activeSubTab, setActiveSubTab] = useState<BrsSubTab>('komoditas');
+  const [selectedKelompok, setSelectedKelompok] = useState<string>('ALL');
   const [commodityLimit, setCommodityLimit] = useState<'5' | '10' | '20' | '50' | 'ALL'>('10');
   const [commoditySearch, setCommoditySearch] = useState('');
   const [kabSearch, setKabSearch] = useState('');
+
+  const defaultCommoditySortKey: CommoditySortField =
+    filter.indicator === 'MOM' ? 'andilMom' : 'andilYoy';
+
+  const infSort = useTableSort<CommoditySortField>({
+    initialKey: defaultCommoditySortKey,
+    initialDir: 'desc',
+    ascByDefaultKeys: INF_ASC_KEYS,
+  });
+
+  const defSort = useTableSort<CommoditySortField>({
+    initialKey: defaultCommoditySortKey,
+    initialDir: 'asc',
+    ascByDefaultKeys: DEF_ASC_KEYS,
+  });
+
+  const { setSort: setInfSort } = infSort;
+  const { setSort: setDefSort } = defSort;
+
+  useEffect(() => {
+    const key: CommoditySortField = filter.indicator === 'MOM' ? 'andilMom' : 'andilYoy';
+    setInfSort(key, 'desc');
+    setDefSort(key, 'asc');
+  }, [filter.indicator, setInfSort, setDefSort]);
 
   const kabSort = useTableSort<SortField>({
     initialKey: 'infYoy',
@@ -71,31 +139,114 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
   const periodLabel = formatFullBulanTahun(filter.tahun, filter.bulan);
   const indLabel = filter.indicator === 'MOM' ? 'MtM' : 'YoY';
 
-  const filteredInfDrivers = useMemo(() => {
-    const q = commoditySearch.trim().toLowerCase();
-    const list = q
-      ? brsSummary.inflationDrivers.filter(
-          (r) =>
-            r.namaKomoditas.toLowerCase().includes(q) ||
-            r.kodeKomoditas.toLowerCase().includes(q) ||
-            r.kelompokNama.toLowerCase().includes(q)
-        )
-      : brsSummary.inflationDrivers;
-    return commodityLimit === 'ALL' ? list : list.slice(0, Number(commodityLimit));
-  }, [brsSummary.inflationDrivers, commoditySearch, commodityLimit]);
+  const kelompokOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    const fallbackNames = new Map<string, string>();
+    for (const r of brsSummary.inflationDrivers) {
+      if (!r.kelompokKode) continue;
+      counts.set(r.kelompokKode, (counts.get(r.kelompokKode) ?? 0) + 1);
+      if (!fallbackNames.has(r.kelompokKode)) fallbackNames.set(r.kelompokKode, r.kelompokNama);
+    }
+    for (const r of brsSummary.deflationDrivers) {
+      if (!r.kelompokKode) continue;
+      counts.set(r.kelompokKode, (counts.get(r.kelompokKode) ?? 0) + 1);
+      if (!fallbackNames.has(r.kelompokKode)) fallbackNames.set(r.kelompokKode, r.kelompokNama);
+    }
 
-  const filteredDefDrivers = useMemo(() => {
+    const seen = new Set<string>();
+    const list: Array<{ kelompokKode: string; kelompokNama: string; count: number }> = [];
+    for (const k of kelompokData.rows) {
+      seen.add(k.kelompokKode);
+      list.push({
+        kelompokKode: k.kelompokKode,
+        kelompokNama: k.kelompokNama,
+        count: counts.get(k.kelompokKode) ?? 0,
+      });
+    }
+    for (const [kode, count] of counts.entries()) {
+      if (!seen.has(kode)) {
+        list.push({
+          kelompokKode: kode,
+          kelompokNama: fallbackNames.get(kode) ?? `Kelompok ${kode}`,
+          count,
+        });
+      }
+    }
+    return list.sort((a, b) => a.kelompokKode.localeCompare(b.kelompokKode));
+  }, [kelompokData.rows, brsSummary.inflationDrivers, brsSummary.deflationDrivers]);
+
+  const effectiveKelompok = useMemo(() => {
+    if (selectedKelompok === 'ALL') return 'ALL';
+    return kelompokOptions.some((k) => k.kelompokKode === selectedKelompok)
+      ? selectedKelompok
+      : 'ALL';
+  }, [selectedKelompok, kelompokOptions]);
+
+  const selectedKelompokMeta = useMemo(
+    () =>
+      effectiveKelompok === 'ALL'
+        ? null
+        : kelompokOptions.find((k) => k.kelompokKode === effectiveKelompok) ?? null,
+    [effectiveKelompok, kelompokOptions]
+  );
+
+  const infMatching = useMemo(() => {
+    const byKelompok =
+      effectiveKelompok === 'ALL'
+        ? brsSummary.inflationDrivers
+        : brsSummary.inflationDrivers.filter((r) => r.kelompokKode === effectiveKelompok);
     const q = commoditySearch.trim().toLowerCase();
-    const list = q
-      ? brsSummary.deflationDrivers.filter(
+    return q
+      ? byKelompok.filter(
           (r) =>
             r.namaKomoditas.toLowerCase().includes(q) ||
             r.kodeKomoditas.toLowerCase().includes(q) ||
             r.kelompokNama.toLowerCase().includes(q)
         )
-      : brsSummary.deflationDrivers;
-    return commodityLimit === 'ALL' ? list : list.slice(0, Number(commodityLimit));
-  }, [brsSummary.deflationDrivers, commoditySearch, commodityLimit]);
+      : byKelompok;
+  }, [brsSummary.inflationDrivers, effectiveKelompok, commoditySearch]);
+
+  const defMatching = useMemo(() => {
+    const byKelompok =
+      effectiveKelompok === 'ALL'
+        ? brsSummary.deflationDrivers
+        : brsSummary.deflationDrivers.filter((r) => r.kelompokKode === effectiveKelompok);
+    const q = commoditySearch.trim().toLowerCase();
+    return q
+      ? byKelompok.filter(
+          (r) =>
+            r.namaKomoditas.toLowerCase().includes(q) ||
+            r.kodeKomoditas.toLowerCase().includes(q) ||
+            r.kelompokNama.toLowerCase().includes(q)
+        )
+      : byKelompok;
+  }, [brsSummary.deflationDrivers, effectiveKelompok, commoditySearch]);
+
+  const sortedInfMatching = useMemo(
+    () => sortCommodityDrivers(infMatching, infSort.sortKey, infSort.sortDir),
+    [infMatching, infSort.sortKey, infSort.sortDir]
+  );
+
+  const sortedDefMatching = useMemo(
+    () => sortCommodityDrivers(defMatching, defSort.sortKey, defSort.sortDir),
+    [defMatching, defSort.sortKey, defSort.sortDir]
+  );
+
+  const filteredInfDrivers = useMemo(
+    () =>
+      commodityLimit === 'ALL'
+        ? sortedInfMatching
+        : sortedInfMatching.slice(0, Number(commodityLimit)),
+    [sortedInfMatching, commodityLimit]
+  );
+
+  const filteredDefDrivers = useMemo(
+    () =>
+      commodityLimit === 'ALL'
+        ? sortedDefMatching
+        : sortedDefMatching.slice(0, Number(commodityLimit)),
+    [sortedDefMatching, commodityLimit]
+  );
 
   const sortedKabKotaRows = useMemo(() => {
     const q = kabSearch.trim().toLowerCase();
@@ -129,11 +280,11 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
   }, [generalKabKota.kabKotaRows, kabSearch, kabSort.sortKey, kabSort.sortDir]);
 
   const handleExportKomoditas = () => {
-    const maxLen = Math.max(brsSummary.inflationDrivers.length, brsSummary.deflationDrivers.length);
+    const maxLen = Math.max(sortedInfMatching.length, sortedDefMatching.length);
     const rows: Array<Array<string | number>> = [];
     for (let i = 0; i < maxLen; i++) {
-      const inf = brsSummary.inflationDrivers[i];
-      const def = brsSummary.deflationDrivers[i];
+      const inf = sortedInfMatching[i];
+      const def = sortedDefMatching[i];
       rows.push([
         i + 1,
         inf ? inf.kodeKomoditas : '',
@@ -152,11 +303,21 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
         def ? Number(def.andilYoy.toFixed(4)) : '',
       ]);
     }
+    const kelompokSuffix = selectedKelompokMeta ? `_Kel_${selectedKelompokMeta.kelompokKode}` : '';
+    const kelompokInfo = selectedKelompokMeta
+      ? ` · Kelompok: ${selectedKelompokMeta.kelompokKode} — ${selectedKelompokMeta.kelompokNama}`
+      : ' · Semua Kelompok';
+    const searchInfo = commoditySearch.trim() ? ` · Pencarian: "${commoditySearch.trim()}"` : '';
+    const sortInfo = ` · Urut Inf: ${getCommoditySortLabel(infSort.sortKey)} (${
+      infSort.sortDir === 'asc' ? 'Naik' : 'Turun'
+    }) | Def: ${getCommoditySortLabel(defSort.sortKey)} (${
+      defSort.sortDir === 'asc' ? 'Naik' : 'Turun'
+    })`;
     exportTableToXlsx({
-      fileName: `BRS_Andil_Komoditas_${activeRegion}_${filter.tahun}_${filter.bulan}.xlsx`,
+      fileName: `BRS_Andil_Komoditas_${activeRegion}${kelompokSuffix}_${filter.tahun}_${filter.bulan}.xlsx`,
       sheetName: 'BRS_Andil_Komoditas',
       title: `BRS — ANDIL KOMODITAS INFLASI & DEFLASI (${activeRegionLabel})`,
-      subtitle: `Periode: ${periodLabel} · Urutan berdasarkan Andil ${indLabel}`,
+      subtitle: `Periode: ${periodLabel}${sortInfo}${kelompokInfo}${searchInfo}`,
       headers: [
         'Peringkat',
         'Kode (Inflasi)',
@@ -260,14 +421,48 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
     });
   };
 
-  const renderKabSortIcon = (field: SortField) => {
-    if (!kabSort.isSorted(field)) {
-      return <ArrowUpDown className="h-3 w-3 opacity-40" />;
+  const renderSortIcon = (isSorted: boolean, sortDir: TableSortDirection) => {
+    if (!isSorted) {
+      return <ArrowUpDown className="h-3 w-3 opacity-40 shrink-0" />;
     }
-    return kabSort.sortDir === 'asc' ? (
-      <ArrowUp className="h-3 w-3 text-slate-900" />
+    return sortDir === 'asc' ? (
+      <ArrowUp className="h-3 w-3 text-slate-900 shrink-0" />
     ) : (
-      <ArrowDown className="h-3 w-3 text-slate-900" />
+      <ArrowDown className="h-3 w-3 text-slate-900 shrink-0" />
+    );
+  };
+
+  const renderKabSortIcon = (field: SortField) =>
+    renderSortIcon(kabSort.isSorted(field), kabSort.sortDir);
+
+  const renderCommodityHeader = (
+    sortState: typeof infSort,
+    field: CommoditySortField,
+    label: string,
+    align: 'left' | 'right' = 'right'
+  ) => {
+    const active = sortState.isSorted(field);
+    return (
+      <th
+        aria-sort={
+          active ? (sortState.sortDir === 'asc' ? 'ascending' : 'descending') : 'none'
+        }
+        className={`px-3 py-2 font-semibold whitespace-nowrap ${
+          align === 'left' ? 'text-left' : 'text-right'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => sortState.toggleSort(field)}
+          title={`Urutkan berdasarkan ${label}`}
+          className={`inline-flex items-center gap-1 transition-colors hover:text-slate-900 ${
+            active ? 'text-slate-900 font-bold' : 'text-slate-600'
+          } ${align === 'right' ? 'justify-end' : 'justify-start'}`}
+        >
+          <span>{label}</span>
+          {renderSortIcon(active, sortState.sortDir)}
+        </button>
+      </th>
     );
   };
 
@@ -359,23 +554,53 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
         <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
           <CompactToolbar
             title={`Andil Komoditas Total — ${activeRegionLabel}`}
-            subtitle={`${periodLabel} · Urut Andil ${indLabel}`}
-            tooltip="Komoditas diurutkan berdasarkan kontribusi (andil) terbesar pendorong inflasi (+) dan penahan/deflasi (-) sesuai indikator aktif."
+            subtitle={`${periodLabel} · Andil ${indLabel} · Klik header kolom untuk urutkan${
+              selectedKelompokMeta
+                ? ` · ${selectedKelompokMeta.kelompokKode} — ${selectedKelompokMeta.kelompokNama}`
+                : ''
+            }`}
+            tooltip="Komoditas diurutkan berdasarkan kontribusi (andil) terbesar pendorong inflasi (+) dan penahan/deflasi (-) sesuai indikator aktif. Klik header kolom untuk mengubah urutan masing-masing tabel."
             filters={
-              <select
-                aria-label="Jumlah top komoditas"
-                value={commodityLimit}
-                onChange={(e) =>
-                  setCommodityLimit(e.target.value as '5' | '10' | '20' | '50' | 'ALL')
-                }
-                className="h-8 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-slate-900 focus:outline-none"
-              >
-                <option value="5">Top 5</option>
-                <option value="10">Top 10</option>
-                <option value="20">Top 20</option>
-                <option value="50">Top 50</option>
-                <option value="ALL">Semua</option>
-              </select>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Filter kelompok pengeluaran"
+                  value={effectiveKelompok}
+                  onChange={(e) => setSelectedKelompok(e.target.value)}
+                  className="h-8 max-w-[260px] rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-slate-900 focus:outline-none"
+                >
+                  <option value="ALL">
+                    Semua Kelompok ({kelompokOptions.length})
+                  </option>
+                  {kelompokOptions.map((k) => (
+                    <option key={k.kelompokKode} value={k.kelompokKode}>
+                      {k.kelompokKode} — {k.kelompokNama} ({k.count})
+                    </option>
+                  ))}
+                </select>
+                {effectiveKelompok !== 'ALL' && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedKelompok('ALL')}
+                    className="h-8 rounded-md border border-slate-300 bg-slate-50 px-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap"
+                  >
+                    Reset
+                  </button>
+                )}
+                <select
+                  aria-label="Jumlah top komoditas"
+                  value={commodityLimit}
+                  onChange={(e) =>
+                    setCommodityLimit(e.target.value as '5' | '10' | '20' | '50' | 'ALL')
+                  }
+                  className="h-8 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-slate-900 focus:outline-none"
+                >
+                  <option value="5">Top 5</option>
+                  <option value="10">Top 10</option>
+                  <option value="20">Top 20</option>
+                  <option value="50">Top 50</option>
+                  <option value="ALL">Semua</option>
+                </select>
+              </div>
             }
             search={{
               value: commoditySearch,
@@ -394,9 +619,20 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
           <div className="grid grid-cols-1 xl:grid-cols-2 divide-y xl:divide-y-0 xl:divide-x divide-slate-200">
             {/* Pendorong Inflasi (+) */}
             <div className="min-w-0">
-              <div className="bg-slate-50 border-b border-slate-200 px-4 py-2 flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-800">Pendorong Inflasi</span>
-                <span className="text-[11px] font-semibold text-rose-700">● Andil Positif (+)</span>
+              <div className="bg-slate-50 border-b border-slate-200 px-4 py-2 flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-800">
+                  Pendorong Inflasi{' '}
+                  <span className="font-mono font-semibold text-slate-500">
+                    (
+                    {filteredInfDrivers.length < infMatching.length
+                      ? `${filteredInfDrivers.length}/${infMatching.length}`
+                      : infMatching.length}
+                    )
+                  </span>
+                </span>
+                <span className="text-[11px] font-semibold text-rose-700 whitespace-nowrap">
+                  ● Andil Positif (+)
+                </span>
               </div>
               <div className="overflow-x-auto max-h-[540px]">
                 <table
@@ -407,18 +643,20 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
                   <thead className="bg-slate-50 text-slate-600 sticky top-0 z-10 border-b border-slate-200">
                     <tr>
                       <th className="px-3 py-2 text-center font-semibold w-10">#</th>
-                      <th className="px-3 py-2 text-left font-semibold">Komoditas</th>
-                      <th className="px-3 py-2 text-right font-semibold whitespace-nowrap">Inf MtM</th>
-                      <th className="px-3 py-2 text-right font-semibold whitespace-nowrap">Andil MtM</th>
-                      <th className="px-3 py-2 text-right font-semibold whitespace-nowrap">Inf YoY</th>
-                      <th className="px-3 py-2 text-right font-semibold whitespace-nowrap">Andil YoY</th>
+                      {renderCommodityHeader(infSort, 'namaKomoditas', 'Komoditas', 'left')}
+                      {renderCommodityHeader(infSort, 'infMom', 'Inf MtM')}
+                      {renderCommodityHeader(infSort, 'andilMom', 'Andil MtM')}
+                      {renderCommodityHeader(infSort, 'infYoy', 'Inf YoY')}
+                      {renderCommodityHeader(infSort, 'andilYoy', 'Andil YoY')}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {filteredInfDrivers.length === 0 ? (
                       <tr>
                         <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
-                          Tidak ada komoditas pendorong inflasi pada periode ini.
+                          {selectedKelompokMeta || commoditySearch.trim()
+                            ? 'Tidak ada komoditas pendorong inflasi yang sesuai filter.'
+                            : 'Tidak ada komoditas pendorong inflasi pada periode ini.'}
                         </td>
                       </tr>
                     ) : (
@@ -467,9 +705,20 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
 
             {/* Pendorong Deflasi (-) */}
             <div className="min-w-0">
-              <div className="bg-slate-50 border-b border-slate-200 px-4 py-2 flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-800">Penahan Inflasi / Deflasi</span>
-                <span className="text-[11px] font-semibold text-emerald-700">● Andil Negatif (-)</span>
+              <div className="bg-slate-50 border-b border-slate-200 px-4 py-2 flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-800">
+                  Penahan Inflasi / Deflasi{' '}
+                  <span className="font-mono font-semibold text-slate-500">
+                    (
+                    {filteredDefDrivers.length < defMatching.length
+                      ? `${filteredDefDrivers.length}/${defMatching.length}`
+                      : defMatching.length}
+                    )
+                  </span>
+                </span>
+                <span className="text-[11px] font-semibold text-emerald-700 whitespace-nowrap">
+                  ● Andil Negatif (-)
+                </span>
               </div>
               <div className="overflow-x-auto max-h-[540px]">
                 <table
@@ -480,18 +729,20 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
                   <thead className="bg-slate-50 text-slate-600 sticky top-0 z-10 border-b border-slate-200">
                     <tr>
                       <th className="px-3 py-2 text-center font-semibold w-10">#</th>
-                      <th className="px-3 py-2 text-left font-semibold">Komoditas</th>
-                      <th className="px-3 py-2 text-right font-semibold whitespace-nowrap">Inf MtM</th>
-                      <th className="px-3 py-2 text-right font-semibold whitespace-nowrap">Andil MtM</th>
-                      <th className="px-3 py-2 text-right font-semibold whitespace-nowrap">Inf YoY</th>
-                      <th className="px-3 py-2 text-right font-semibold whitespace-nowrap">Andil YoY</th>
+                      {renderCommodityHeader(defSort, 'namaKomoditas', 'Komoditas', 'left')}
+                      {renderCommodityHeader(defSort, 'infMom', 'Inf MtM')}
+                      {renderCommodityHeader(defSort, 'andilMom', 'Andil MtM')}
+                      {renderCommodityHeader(defSort, 'infYoy', 'Inf YoY')}
+                      {renderCommodityHeader(defSort, 'andilYoy', 'Andil YoY')}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {filteredDefDrivers.length === 0 ? (
                       <tr>
                         <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
-                          Tidak ada komoditas pendorong deflasi pada periode ini.
+                          {selectedKelompokMeta || commoditySearch.trim()
+                            ? 'Tidak ada komoditas pendorong deflasi yang sesuai filter.'
+                            : 'Tidak ada komoditas pendorong deflasi pada periode ini.'}
                         </td>
                       </tr>
                     ) : (
@@ -546,7 +797,7 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
         <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
           <CompactToolbar
             title={`Andil & Inflasi Kelompok Pengeluaran — ${activeRegionLabel}`}
-            subtitle={`${periodLabel} · 11 Kelompok COICOP`}
+            subtitle={`${periodLabel} · 11 Kelompok COICOP · Klik baris untuk filter komoditas`}
             primaryAction={{
               label: 'Export Excel',
               icon: <Download className="h-3.5 w-3.5" />,
@@ -607,9 +858,16 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {kelompokData.umum && (
-                  <tr className="bg-slate-50 font-bold text-slate-900 border-b border-slate-200">
-                    <td className="sticky left-0 z-10 bg-slate-50 px-3 py-2 font-mono border-r border-slate-200">0</td>
-                    <td className="sticky left-14 z-10 bg-slate-50 px-3 py-2 border-r border-slate-200">UMUM (TOTAL)</td>
+                  <tr
+                    onClick={() => {
+                      setSelectedKelompok('ALL');
+                      setActiveSubTab('komoditas');
+                    }}
+                    title="Klik untuk tampilkan semua kelompok komoditas"
+                    className="group cursor-pointer bg-slate-50 hover:bg-slate-100 font-bold text-slate-900 border-b border-slate-200"
+                  >
+                    <td className="sticky left-0 z-10 bg-slate-50 group-hover:bg-slate-100 px-3 py-2 font-mono border-r border-slate-200">0</td>
+                    <td className="sticky left-14 z-10 bg-slate-50 group-hover:bg-slate-100 px-3 py-2 border-r border-slate-200">UMUM (TOTAL)</td>
                     <td className="px-3 py-2 text-right font-mono tabular-nums">{formatSignedPct(kelompokData.umum.infMom, 2)}</td>
                     <td className="px-3 py-2 text-right font-mono tabular-nums text-rose-700">{formatAndil(kelompokData.umum.andilPosMom, 4)}</td>
                     <td className="px-3 py-2 text-right font-mono tabular-nums text-emerald-700">{formatAndil(kelompokData.umum.andilNegMom, 4)}</td>
@@ -621,7 +879,17 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
                   </tr>
                 )}
                 {kelompokData.rows.map((r) => (
-                  <tr key={`kel-${r.kelompokKode}`} className="group hover:bg-slate-50/80">
+                  <tr
+                    key={`kel-${r.kelompokKode}`}
+                    onClick={() => {
+                      setSelectedKelompok(r.kelompokKode);
+                      setActiveSubTab('komoditas');
+                    }}
+                    title="Klik untuk filter komoditas kelompok ini"
+                    className={`group cursor-pointer hover:bg-slate-50/80 ${
+                      effectiveKelompok === r.kelompokKode ? 'bg-slate-50' : ''
+                    }`}
+                  >
                     <td className="sticky left-0 z-10 bg-white group-hover:bg-slate-50 px-3 py-2 font-mono text-slate-500 border-r border-slate-100">
                       {r.kelompokKode}
                     </td>
