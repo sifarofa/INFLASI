@@ -292,6 +292,131 @@ export function getBrsKelompokBreakdown(
   return { rows, umum };
 }
 
+export interface BrsTabel1KelompokRow {
+  kelompokKode: string;
+  kelompokNama: string;
+  ihkPrevYear: number | null;
+  ihkCurr: number | null;
+  infMom: number;
+  infYtd: number;
+  infYoy: number;
+  andilMom: number;
+  andilYtd: number;
+  andilYoy: number;
+}
+
+const KELOMPOK_TITLE_MAP: Record<string, string> = {
+  '0': 'Umum (Headline)',
+  '01': 'Makanan, Minuman, dan Tembakau',
+  '02': 'Pakaian dan Alas Kaki',
+  '03': 'Perumahan, Air, Listrik, dan Bahan Bakar Rumah Tangga',
+  '04': 'Perlengkapan, Peralatan, dan Pemeliharaan Rutin Rumah Tangga',
+  '05': 'Kesehatan',
+  '06': 'Transportasi',
+  '07': 'Informasi, Komunikasi, dan Jasa Keuangan',
+  '08': 'Rekreasi, Olahraga, dan Budaya',
+  '09': 'Pendidikan',
+  '10': 'Penyediaan Makanan dan Minuman/Restoran',
+  '11': 'Perawatan Pribadi dan Jasa Lainnya',
+};
+
+export function getBrsTabel1Kelompok(
+  records: RilisInflasiRecord[],
+  tahun: number,
+  bulan: number,
+  kodeKota: string
+): { rows: BrsTabel1KelompokRow[]; umum: BrsTabel1KelompokRow | null } {
+  const flag1Curr = new Map<string, RilisInflasiRecord>();
+  const flag1PrevYear = new Map<string, RilisInflasiRecord>();
+  const flag3CurrByGroup = new Map<string, RilisInflasiRecord[]>();
+  let umumCurr: RilisInflasiRecord | null = null;
+  let umumPrevYear: RilisInflasiRecord | null = null;
+
+  for (const r of records) {
+    if (r.kodeKota !== kodeKota || r.bulan !== bulan) continue;
+    if (r.tahun === tahun) {
+      if (r.flag === 0) {
+        umumCurr = r;
+      } else if (r.flag === 1) {
+        flag1Curr.set(r.kelompokKode, r);
+      } else if (r.flag === 3) {
+        const list = flag3CurrByGroup.get(r.kelompokKode) ?? [];
+        list.push(r);
+        flag3CurrByGroup.set(r.kelompokKode, list);
+      }
+    } else if (r.tahun === tahun - 1) {
+      if (r.flag === 0) {
+        umumPrevYear = r;
+      } else if (r.flag === 1) {
+        flag1PrevYear.set(r.kelompokKode, r);
+      }
+    }
+  }
+
+  const allCodes = Array.from(
+    new Set([
+      ...Object.keys(KELOMPOK_NAME_MAP).filter((k) => k !== '0'),
+      ...flag1Curr.keys(),
+      ...flag3CurrByGroup.keys(),
+    ])
+  ).sort();
+
+  const rows: BrsTabel1KelompokRow[] = [];
+
+  for (const kCode of allCodes) {
+    const f1 = flag1Curr.get(kCode);
+    const f1Prev = flag1PrevYear.get(kCode);
+    const items = flag3CurrByGroup.get(kCode) ?? [];
+    if (!f1 && items.length === 0) continue;
+
+    let netItemsMom = 0;
+    let netItemsYtd = 0;
+    let netItemsYoy = 0;
+    for (const it of items) {
+      netItemsMom += it.andilMom;
+      netItemsYtd += it.andilYtd;
+      netItemsYoy += it.andilYoy;
+    }
+
+    rows.push({
+      kelompokKode: kCode,
+      kelompokNama:
+        KELOMPOK_TITLE_MAP[kCode] ??
+        f1?.namaKomoditas ??
+        KELOMPOK_NAME_MAP[kCode] ??
+        `Kelompok ${kCode}`,
+      ihkPrevYear: f1Prev && Number.isFinite(f1Prev.ihk) && f1Prev.ihk > 0 ? f1Prev.ihk : null,
+      ihkCurr: f1 && Number.isFinite(f1.ihk) && f1.ihk > 0 ? f1.ihk : null,
+      infMom: f1?.infMom ?? 0,
+      infYtd: f1?.infYtd ?? 0,
+      infYoy: f1?.infYoy ?? 0,
+      andilMom: f1 ? f1.andilMom : netItemsMom,
+      andilYtd: f1 ? f1.andilYtd : netItemsYtd,
+      andilYoy: f1 ? f1.andilYoy : netItemsYoy,
+    });
+  }
+
+  const umum: BrsTabel1KelompokRow | null = umumCurr
+    ? {
+        kelompokKode: '0',
+        kelompokNama: KELOMPOK_TITLE_MAP['0'],
+        ihkPrevYear:
+          umumPrevYear && Number.isFinite(umumPrevYear.ihk) && umumPrevYear.ihk > 0
+            ? umumPrevYear.ihk
+            : null,
+        ihkCurr: Number.isFinite(umumCurr.ihk) && umumCurr.ihk > 0 ? umumCurr.ihk : null,
+        infMom: umumCurr.infMom,
+        infYtd: umumCurr.infYtd,
+        infYoy: umumCurr.infYoy,
+        andilMom: umumCurr.andilMom || umumCurr.infMom,
+        andilYtd: umumCurr.andilYtd || umumCurr.infYtd,
+        andilYoy: umumCurr.andilYoy || umumCurr.infYoy,
+      }
+    : null;
+
+  return { rows, umum };
+}
+
 export function getBrsKabKotaGeneralTable(
   records: RilisInflasiRecord[],
   tahun: number,

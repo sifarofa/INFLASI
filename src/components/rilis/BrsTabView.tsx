@@ -3,8 +3,8 @@ import { ArrowDown, ArrowUp, ArrowUpDown, Download } from 'lucide-react';
 import type { GlobalRilisFilter, RilisInflasiRecord } from '../../types/rilisInflasi';
 import {
   getBrsKabKotaGeneralTable,
-  getBrsKelompokBreakdown,
   getBrsSummary,
+  getBrsTabel1Kelompok,
   getKalbarRegionsInDatabase,
 } from '../../utils/rilisInflasiAnalytics';
 import { formatFullBulanTahun, KALBAR_PROVINCE_CODE } from '../../utils/rilisInflasiParser';
@@ -12,14 +12,13 @@ import { formatAndil, formatIndex, formatSignedPct } from '../../utils/formatter
 import { exportTableToXlsx } from '../../utils/rilisExcelAndChartExport';
 import { type TableSortDirection, useTableSort } from '../../hooks/useTableSort';
 import { CompactToolbar } from '../ui/CompactToolbar';
-import { useRilisAppearance } from './RilisAppearanceContext';
 
 interface BrsTabViewProps {
   records: RilisInflasiRecord[];
   filter: GlobalRilisFilter;
 }
 
-type BrsSubTab = 'komoditas' | 'kelompok' | 'kabkota';
+type BrsSubTab = 'komoditas' | 'tabel_kelompok' | 'kabkota';
 type SortField = 'kodeKota' | 'namaKota' | 'ihk' | 'infMom' | 'infYtd' | 'infYoy';
 type CommoditySortField =
   | 'kodeKomoditas'
@@ -93,6 +92,32 @@ function getCommoditySortLabel(key: CommoditySortField): string {
   }
 }
 
+const ANDIL_HIGHLIGHT_THRESHOLD = 0.01 - 1e-9;
+const ANDIL_NEG_HIGHLIGHT_THRESHOLD = -0.01 - 1e-9;
+
+function getAndilHighlightCellClass(val: number, emphasize: boolean): string {
+  if (val >= ANDIL_HIGHLIGHT_THRESHOLD) {
+    return 'bg-amber-200/75 text-rose-800 font-bold';
+  }
+  if (val < ANDIL_NEG_HIGHLIGHT_THRESHOLD) {
+    return 'bg-emerald-200/75 text-emerald-900 font-bold';
+  }
+  return `${emphasize ? 'font-bold' : 'font-medium'} ${valueTextClass(val)}`;
+}
+
+function formatBpsNumber(val: number | null): string {
+  if (val === null || !Number.isFinite(val)) return '—';
+  const normalized = Math.abs(val) < 0.005 ? 0 : val;
+  return normalized.toFixed(2).replace('.', ',');
+}
+
+function formatBpsAndil(val: number | null): string {
+  if (val === null || !Number.isFinite(val)) return '—';
+  if (Math.abs(val) < 1e-6) return '0,00';
+  if (Math.abs(val) < 0.005) return '~0';
+  return val.toFixed(2).replace('.', ',');
+}
+
 function valueTextClass(val: number): string {
   if (val > 1e-6) return 'text-rose-700 font-semibold';
   if (val < -1e-6) return 'text-emerald-700 font-semibold';
@@ -100,7 +125,6 @@ function valueTextClass(val: number): string {
 }
 
 export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
-  const { config } = useRilisAppearance();
   const [activeSubTab, setActiveSubTab] = useState<BrsSubTab>('komoditas');
   const [selectedKelompok, setSelectedKelompok] = useState<string>('ALL');
   const [commodityLimit, setCommodityLimit] = useState<'5' | '10' | '20' | '50' | 'ALL'>('ALL');
@@ -144,8 +168,8 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
     [records, filter.tahun, filter.bulan, activeRegion, filter.indicator]
   );
 
-  const kelompokData = useMemo(
-    () => getBrsKelompokBreakdown(records, filter.tahun, filter.bulan, activeRegion),
+  const tabel1Data = useMemo(
+    () => getBrsTabel1Kelompok(records, filter.tahun, filter.bulan, activeRegion),
     [records, filter.tahun, filter.bulan, activeRegion]
   );
 
@@ -157,6 +181,12 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
   const activeRegionMeta = regions.find((r) => r.kodeKota === activeRegion);
   const activeRegionLabel = activeRegionMeta?.namaKota ?? 'PROV KALIMANTAN BARAT';
   const periodLabel = formatFullBulanTahun(filter.tahun, filter.bulan);
+  const prevYear = filter.tahun - 1;
+  const prevYearPeriodLabel = formatFullBulanTahun(prevYear, filter.bulan);
+  const prevMonthPeriodLabel =
+    filter.bulan === 1
+      ? formatFullBulanTahun(prevYear, 12)
+      : formatFullBulanTahun(filter.tahun, filter.bulan - 1);
   const indLabel = filter.indicator === 'MOM' ? 'MtM' : 'YoY';
 
   const allCommodities = useMemo(
@@ -182,7 +212,7 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
 
     const seen = new Set<string>();
     const list: Array<{ kelompokKode: string; kelompokNama: string; count: number }> = [];
-    for (const k of kelompokData.rows) {
+    for (const k of tabel1Data.rows) {
       seen.add(k.kelompokKode);
       list.push({
         kelompokKode: k.kelompokKode,
@@ -200,7 +230,7 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
       }
     }
     return list.sort((a, b) => a.kelompokKode.localeCompare(b.kelompokKode));
-  }, [kelompokData.rows, allCommodities]);
+  }, [tabel1Data.rows, allCommodities]);
 
   const effectiveKelompok = useMemo(() => {
     if (selectedKelompok === 'ALL') return 'ALL';
@@ -246,6 +276,24 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
         : sortedCommodities.slice(0, Number(commodityLimit)),
     [sortedCommodities, commodityLimit]
   );
+
+  const highlightCounts = useMemo(() => {
+    let pos = 0;
+    let neg = 0;
+    for (const r of matchingCommodities) {
+      const hasPos =
+        r.andilMom >= ANDIL_HIGHLIGHT_THRESHOLD ||
+        r.andilYtd >= ANDIL_HIGHLIGHT_THRESHOLD ||
+        r.andilYoy >= ANDIL_HIGHLIGHT_THRESHOLD;
+      const hasNeg =
+        r.andilMom < ANDIL_NEG_HIGHLIGHT_THRESHOLD ||
+        r.andilYtd < ANDIL_NEG_HIGHLIGHT_THRESHOLD ||
+        r.andilYoy < ANDIL_NEG_HIGHLIGHT_THRESHOLD;
+      if (hasPos) pos += 1;
+      if (hasNeg) neg += 1;
+    }
+    return { pos, neg };
+  }, [matchingCommodities]);
 
   const sortedKabKotaRows = useMemo(() => {
     const q = kabSearch.trim().toLowerCase();
@@ -324,36 +372,32 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
     });
   };
 
-  const handleExportKelompok = () => {
-    const allRows = [...kelompokData.rows, ...(kelompokData.umum ? [kelompokData.umum] : [])];
+  const handleExportTabel1Kelompok = () => {
+    const allRows = [...(tabel1Data.umum ? [tabel1Data.umum] : []), ...tabel1Data.rows];
     exportTableToXlsx({
-      fileName: `BRS_Kelompok_Pengeluaran_${activeRegion}_${filter.tahun}_${filter.bulan}.xlsx`,
-      sheetName: 'BRS_Kelompok',
-      title: `BRS — ANDIL & INFLASI PER KELOMPOK PENGELUARAN (${activeRegionLabel})`,
-      subtitle: `Periode: ${periodLabel}`,
+      fileName: `BRS_Tabel1_IHK_Inflasi_Kelompok_${activeRegion}_${filter.tahun}_${filter.bulan}.xlsx`,
+      sheetName: 'Tabel_1_Kelompok',
+      title: `Tabel 1. IHK dan Tingkat Inflasi m-to-m, y-to-d, dan y-on-y ${activeRegionLabel} Menurut Kelompok Pengeluaran (2022=100), ${periodLabel}`,
+      subtitle: `Keterangan: (1) m-to-m terhadap ${prevMonthPeriodLabel}; (2) y-to-d terhadap Desember ${prevYear}; (3) y-on-y terhadap ${prevYearPeriodLabel}; ~0 = Data sangat kecil mendekati nol`,
       headers: [
-        'Kode',
         'Kelompok Pengeluaran',
-        'Inflasi MtM (%)',
-        'Andil Inflasi (+) MtM',
-        'Andil Deflasi (-) MtM',
-        'Andil Neto MtM',
-        'Inflasi YoY (%)',
-        'Andil Inflasi (+) YoY',
-        'Andil Deflasi (-) YoY',
-        'Andil Neto YoY',
+        `IHK ${prevYearPeriodLabel}`,
+        `IHK ${periodLabel}`,
+        `Tingkat Inflasi m-to-m ${periodLabel} (%)`,
+        `Tingkat Inflasi y-to-d ${periodLabel} (%)`,
+        `Tingkat Inflasi y-on-y ${periodLabel} (%)`,
+        `Andil Inflasi m-to-m ${periodLabel} (%)`,
+        `Andil Inflasi y-on-y ${periodLabel} (%)`,
       ],
       rows: allRows.map((r) => [
-        r.kelompokKode,
         r.kelompokNama,
+        r.ihkPrevYear !== null ? Number(r.ihkPrevYear.toFixed(2)) : null,
+        r.ihkCurr !== null ? Number(r.ihkCurr.toFixed(2)) : null,
         Number(r.infMom.toFixed(2)),
-        Number(r.andilPosMom.toFixed(4)),
-        Number(r.andilNegMom.toFixed(4)),
-        Number(r.andilNetoMom.toFixed(4)),
+        Number(r.infYtd.toFixed(2)),
         Number(r.infYoy.toFixed(2)),
-        Number(r.andilPosYoy.toFixed(4)),
-        Number(r.andilNegYoy.toFixed(4)),
-        Number(r.andilNetoYoy.toFixed(4)),
+        Number(r.andilMom.toFixed(4)),
+        Number(r.andilYoy.toFixed(4)),
       ]),
     });
   };
@@ -512,7 +556,7 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
         {(
           [
             { id: 'komoditas', label: 'Andil Komoditas Total' },
-            { id: 'kelompok', label: 'Andil Kelompok Pengeluaran' },
+            { id: 'tabel_kelompok', label: 'IHK & Inflasi Kelompok' },
             { id: 'kabkota', label: 'Inflasi Umum Kab/Kota' },
           ] as const
         ).map((tab) => (
@@ -605,13 +649,23 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
           />
 
           <div className="bg-slate-50 border-b border-slate-200 px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
-            <span>
-              Urut:{' '}
-              <strong className="text-slate-900">
-                {getCommoditySortLabel(commoditySort.sortKey)}
-              </strong>{' '}
-              ({commoditySort.sortDir === 'asc' ? 'naik' : 'turun'})
-            </span>
+            <div className="flex flex-wrap items-center gap-3">
+              <span>
+                Urut:{' '}
+                <strong className="text-slate-900">
+                  {getCommoditySortLabel(commoditySort.sortKey)}
+                </strong>{' '}
+                ({commoditySort.sortDir === 'asc' ? 'naik' : 'turun'})
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-amber-800 font-medium">
+                <span className="inline-block h-2.5 w-2.5 rounded-xs bg-amber-300 border border-amber-500" />
+                Andil ≥ 0,0100 ({highlightCounts.pos})
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-emerald-800 font-medium">
+                <span className="inline-block h-2.5 w-2.5 rounded-xs bg-emerald-300 border border-emerald-500" />
+                Andil &lt; -0,0100 ({highlightCounts.neg})
+              </span>
+            </div>
             <span className="font-medium text-slate-600">
               Menampilkan{' '}
               <strong className="font-mono text-slate-900">{visibleCommodities.length}</strong>{' '}
@@ -648,70 +702,104 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
                     </td>
                   </tr>
                 ) : (
-                  visibleCommodities.map((r, idx) => (
-                    <tr key={`cmd-${r.kodeKomoditas}`} className="hover:bg-slate-50/80">
-                      <td className="px-2.5 py-2 text-center font-mono text-slate-400 tabular-nums">
-                        {idx + 1}
-                      </td>
-                      <td className="px-2.5 py-2 font-mono text-slate-500 whitespace-nowrap">
-                        {r.kodeKomoditas}
-                      </td>
-                      <td className="px-2.5 py-2 font-semibold text-slate-900 whitespace-normal break-words leading-snug min-w-[140px] max-w-[230px]">
-                        {r.namaKomoditas}
-                      </td>
-                      <td className="px-2.5 py-2 text-[11px] text-slate-600 whitespace-normal break-words leading-snug min-w-[130px] max-w-[195px]">
-                        <span className="font-mono font-semibold text-slate-700">
-                          {r.kelompokKode}
-                        </span>{' '}
-                        {r.kelompokNama}
-                      </td>
-                      <td className="px-2.5 py-2 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                        {formatIndex(r.ihk, 2)}
-                      </td>
-                      <td
-                        className={`px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap ${valueTextClass(
-                          r.infMom
-                        )}`}
-                      >
-                        {formatSignedPct(r.infMom, 2)}
-                      </td>
-                      <td
-                        className={`px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap ${
-                          filter.indicator === 'MOM' ? 'font-bold' : 'font-medium'
-                        } ${valueTextClass(r.andilMom)}`}
-                      >
-                        {formatAndil(r.andilMom, 4)}
-                      </td>
-                      <td
-                        className={`px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap ${valueTextClass(
-                          r.infYtd
-                        )}`}
-                      >
-                        {formatSignedPct(r.infYtd, 2)}
-                      </td>
-                      <td
-                        className={`px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap font-medium ${valueTextClass(
-                          r.andilYtd
-                        )}`}
-                      >
-                        {formatAndil(r.andilYtd, 4)}
-                      </td>
-                      <td
-                        className={`px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap ${valueTextClass(
-                          r.infYoy
-                        )}`}
-                      >
-                        {formatSignedPct(r.infYoy, 2)}
-                      </td>
-                      <td
-                        className={`px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap ${
-                          filter.indicator === 'YOY' ? 'font-bold' : 'font-medium'
-                        } ${valueTextClass(r.andilYoy)}`}
-                      >
-                        {formatAndil(r.andilYoy, 4)}
-                      </td>
-                    </tr>
-                  ))
+                  visibleCommodities.map((r, idx) => {
+                    const hasPosHigh =
+                      r.andilMom >= ANDIL_HIGHLIGHT_THRESHOLD ||
+                      r.andilYtd >= ANDIL_HIGHLIGHT_THRESHOLD ||
+                      r.andilYoy >= ANDIL_HIGHLIGHT_THRESHOLD;
+                    const hasNegHigh =
+                      r.andilMom < ANDIL_NEG_HIGHLIGHT_THRESHOLD ||
+                      r.andilYtd < ANDIL_NEG_HIGHLIGHT_THRESHOLD ||
+                      r.andilYoy < ANDIL_NEG_HIGHLIGHT_THRESHOLD;
+
+                    const rowClass =
+                      hasPosHigh && hasNegHigh
+                        ? 'bg-violet-50/75 hover:bg-violet-100/70'
+                        : hasPosHigh
+                        ? 'bg-amber-50/80 hover:bg-amber-100/75'
+                        : hasNegHigh
+                        ? 'bg-emerald-50/80 hover:bg-emerald-100/75'
+                        : 'hover:bg-slate-50/80';
+
+                    const indexCellClass =
+                      hasPosHigh && hasNegHigh
+                        ? 'text-violet-800 font-semibold shadow-[inset_3px_0_0_#8b5cf6]'
+                        : hasPosHigh
+                        ? 'text-amber-800 font-semibold shadow-[inset_3px_0_0_#f59e0b]'
+                        : hasNegHigh
+                        ? 'text-emerald-800 font-semibold shadow-[inset_3px_0_0_#10b981]'
+                        : 'text-slate-400';
+
+                    return (
+                      <tr key={`cmd-${r.kodeKomoditas}`} className={rowClass}>
+                        <td
+                          className={`px-2.5 py-2 text-center font-mono tabular-nums ${indexCellClass}`}
+                        >
+                          {idx + 1}
+                        </td>
+                        <td className="px-2.5 py-2 font-mono text-slate-500 whitespace-nowrap">
+                          {r.kodeKomoditas}
+                        </td>
+                        <td className="px-2.5 py-2 font-semibold text-slate-900 whitespace-normal break-words leading-snug min-w-[140px] max-w-[230px]">
+                          {r.namaKomoditas}
+                        </td>
+                        <td className="px-2.5 py-2 text-[11px] text-slate-600 whitespace-normal break-words leading-snug min-w-[130px] max-w-[195px]">
+                          <span className="font-mono font-semibold text-slate-700">
+                            {r.kelompokKode}
+                          </span>{' '}
+                          {r.kelompokNama}
+                        </td>
+                        <td className="px-2.5 py-2 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                          {formatIndex(r.ihk, 2)}
+                        </td>
+                        <td
+                          className={`px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap ${valueTextClass(
+                            r.infMom
+                          )}`}
+                        >
+                          {formatSignedPct(r.infMom, 2)}
+                        </td>
+                        <td
+                          className={`px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap ${getAndilHighlightCellClass(
+                            r.andilMom,
+                            filter.indicator === 'MOM'
+                          )}`}
+                        >
+                          {formatAndil(r.andilMom, 4)}
+                        </td>
+                        <td
+                          className={`px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap ${valueTextClass(
+                            r.infYtd
+                          )}`}
+                        >
+                          {formatSignedPct(r.infYtd, 2)}
+                        </td>
+                        <td
+                          className={`px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap ${getAndilHighlightCellClass(
+                            r.andilYtd,
+                            false
+                          )}`}
+                        >
+                          {formatAndil(r.andilYtd, 4)}
+                        </td>
+                        <td
+                          className={`px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap ${valueTextClass(
+                            r.infYoy
+                          )}`}
+                        >
+                          {formatSignedPct(r.infYoy, 2)}
+                        </td>
+                        <td
+                          className={`px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap ${getAndilHighlightCellClass(
+                            r.andilYoy,
+                            filter.indicator === 'YOY'
+                          )}`}
+                        >
+                          {formatAndil(r.andilYoy, 4)}
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -719,146 +807,173 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
         </section>
       )}
 
-      {/* Sub-Tab 2: Andil Kelompok Pengeluaran */}
-      {activeSubTab === 'kelompok' && (
+      {/* Sub-Tab 2: Tabel 1 IHK & Inflasi Menurut Kelompok Pengeluaran (Format BRS BPS) */}
+      {activeSubTab === 'tabel_kelompok' && (
         <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
           <CompactToolbar
-            title={`Andil & Inflasi Kelompok Pengeluaran — ${activeRegionLabel}`}
-            subtitle={`${periodLabel} · 11 Kelompok COICOP · Klik baris untuk filter komoditas`}
+            title={`Tabel 1 · IHK dan Tingkat Inflasi Menurut Kelompok Pengeluaran — ${activeRegionLabel}`}
+            subtitle={`m-to-m, y-to-d, dan y-on-y (2022=100) · ${periodLabel} · Klik baris untuk filter komoditas`}
             primaryAction={{
               label: 'Export Excel',
               icon: <Download className="h-3.5 w-3.5" />,
               tone: 'secondary',
-              onClick: handleExportKelompok,
+              onClick: handleExportTabel1Kelompok,
             }}
           />
 
-          <div className="overflow-x-auto max-h-[600px]">
-            <table
-              className={`${
-                'min-w-full'
-              } text-xs border-collapse`}
-            >
-              <thead className="bg-slate-50 text-slate-700 sticky top-0 z-20 border-b border-slate-200">
-                <tr>
-                  <th
-                    rowSpan={2}
-                    className="sticky left-0 z-30 bg-slate-50 px-3 py-2 text-left font-semibold border-r border-slate-200 w-14"
-                  >
-                    Kode
-                  </th>
-                  <th
-                    rowSpan={2}
-                    className={`sticky left-14 z-30 bg-slate-50 px-3 py-2 text-left font-semibold border-r border-slate-200 ${
-                      config.columnFitMode === 'relaxed' ? 'min-w-[230px]' : 'min-w-[165px]'
-                    }`}
-                  >
+          <div className="px-4 py-3 overflow-x-auto">
+            <table className="w-full min-w-[780px] text-xs border-collapse">
+              <thead>
+                <tr className="bg-orange-500 text-white">
+                  <th className="px-3 py-3 text-left font-bold align-middle min-w-[240px] border-r border-white/25">
                     Kelompok Pengeluaran
                   </th>
-                  <th
-                    colSpan={4}
-                    className={`px-3 py-1.5 text-center font-bold border-r border-b border-slate-200 ${
-                      filter.indicator === 'MOM' ? 'bg-slate-200/70 text-slate-900' : 'bg-slate-100 text-slate-600'
-                    }`}
-                  >
-                    Bulan ke Bulan (MtM)
+                  <th className="px-2.5 py-3 text-center font-bold align-middle leading-tight border-r border-white/25 w-[105px]">
+                    <div>IHK</div>
+                    <div>{prevYearPeriodLabel}</div>
                   </th>
-                  <th
-                    colSpan={4}
-                    className={`px-3 py-1.5 text-center font-bold border-b border-slate-200 ${
-                      filter.indicator === 'YOY' ? 'bg-slate-200/70 text-slate-900' : 'bg-slate-100 text-slate-600'
-                    }`}
-                  >
-                    Tahun ke Tahun (YoY)
+                  <th className="px-2.5 py-3 text-center font-bold align-middle leading-tight border-r border-white/25 w-[105px]">
+                    <div>IHK</div>
+                    <div>{periodLabel}</div>
+                  </th>
+                  <th className="px-2.5 py-3 text-center font-bold align-middle leading-tight border-r border-white/25 w-[112px]">
+                    <div>Tingkat Inflasi</div>
+                    <div>m-to-m</div>
+                    <div>{periodLabel}¹⁾</div>
+                    <div>(%)</div>
+                  </th>
+                  <th className="px-2.5 py-3 text-center font-bold align-middle leading-tight border-r border-white/25 w-[112px]">
+                    <div>Tingkat Inflasi</div>
+                    <div>y-to-d</div>
+                    <div>{periodLabel}²⁾</div>
+                    <div>(%)</div>
+                  </th>
+                  <th className="px-2.5 py-3 text-center font-bold align-middle leading-tight border-r border-white/25 w-[112px]">
+                    <div>Tingkat Inflasi</div>
+                    <div>y-on-y</div>
+                    <div>{periodLabel}³⁾</div>
+                    <div>(%)</div>
+                  </th>
+                  <th className="px-2.5 py-3 text-center font-bold align-middle leading-tight border-r border-white/25 w-[112px]">
+                    <div>Andil Inflasi</div>
+                    <div>m-to-m</div>
+                    <div>{periodLabel}</div>
+                    <div>(%)</div>
+                  </th>
+                  <th className="px-2.5 py-3 text-center font-bold align-middle leading-tight w-[112px]">
+                    <div>Andil Inflasi</div>
+                    <div>y-on-y</div>
+                    <div>{periodLabel}</div>
+                    <div>(%)</div>
                   </th>
                 </tr>
-                <tr>
-                  <th className="px-3 py-1.5 text-right font-semibold whitespace-nowrap bg-slate-50">Inflasi (%)</th>
-                  <th className="px-3 py-1.5 text-right font-semibold whitespace-nowrap text-rose-700 bg-slate-50">Andil (+)</th>
-                  <th className="px-3 py-1.5 text-right font-semibold whitespace-nowrap text-emerald-700 bg-slate-50">Andil (-)</th>
-                  <th className="px-3 py-1.5 text-right font-semibold whitespace-nowrap border-r border-slate-200 bg-slate-50">Andil Neto</th>
-                  <th className="px-3 py-1.5 text-right font-semibold whitespace-nowrap bg-slate-50">Inflasi (%)</th>
-                  <th className="px-3 py-1.5 text-right font-semibold whitespace-nowrap text-rose-700 bg-slate-50">Andil (+)</th>
-                  <th className="px-3 py-1.5 text-right font-semibold whitespace-nowrap text-emerald-700 bg-slate-50">Andil (-)</th>
-                  <th className="px-3 py-1.5 text-right font-semibold whitespace-nowrap bg-slate-50">Andil Neto</th>
+                <tr className="bg-orange-100/80 text-slate-700 text-[11px] font-semibold border-b border-orange-200">
+                  <th className="px-3 py-1 text-center">(1)</th>
+                  <th className="px-2.5 py-1 text-center">(2)</th>
+                  <th className="px-2.5 py-1 text-center">(3)</th>
+                  <th className="px-2.5 py-1 text-center">(4)</th>
+                  <th className="px-2.5 py-1 text-center">(5)</th>
+                  <th className="px-2.5 py-1 text-center">(6)</th>
+                  <th className="px-2.5 py-1 text-center">(7)</th>
+                  <th className="px-2.5 py-1 text-center">(8)</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
-                {kelompokData.umum && (
-                  <tr
-                    onClick={() => {
-                      setSelectedKelompok('ALL');
-                      setActiveSubTab('komoditas');
-                    }}
-                    title="Klik untuk tampilkan semua kelompok komoditas"
-                    className="group cursor-pointer bg-slate-50 hover:bg-slate-100 font-bold text-slate-900 border-b border-slate-200"
-                  >
-                    <td className="sticky left-0 z-10 bg-slate-50 group-hover:bg-slate-100 px-3 py-2 font-mono border-r border-slate-200">0</td>
-                    <td className="sticky left-14 z-10 bg-slate-50 group-hover:bg-slate-100 px-3 py-2 border-r border-slate-200">UMUM (TOTAL)</td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums">{formatSignedPct(kelompokData.umum.infMom, 2)}</td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums text-rose-700">{formatAndil(kelompokData.umum.andilPosMom, 4)}</td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums text-emerald-700">{formatAndil(kelompokData.umum.andilNegMom, 4)}</td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums border-r border-slate-200">{formatAndil(kelompokData.umum.andilNetoMom, 4)}</td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums">{formatSignedPct(kelompokData.umum.infYoy, 2)}</td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums text-rose-700">{formatAndil(kelompokData.umum.andilPosYoy, 4)}</td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums text-emerald-700">{formatAndil(kelompokData.umum.andilNegYoy, 4)}</td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums">{formatAndil(kelompokData.umum.andilNetoYoy, 4)}</td>
+              <tbody className="divide-y divide-amber-200/70">
+                {!tabel1Data.umum && tabel1Data.rows.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="px-4 py-8 text-center text-slate-500">
+                      Tidak ada data kelompok pengeluaran pada {periodLabel}.
+                    </td>
                   </tr>
+                ) : (
+                  <>
+                    {tabel1Data.umum && (
+                      <tr
+                        onClick={() => {
+                          setSelectedKelompok('ALL');
+                          setActiveSubTab('komoditas');
+                        }}
+                        title="Klik untuk tampilkan semua komoditas"
+                        className="cursor-pointer bg-white hover:bg-orange-100/60 font-bold text-slate-900 border-b border-amber-300/80"
+                      >
+                        <td className="px-3 py-2.5">{tabel1Data.umum.kelompokNama}</td>
+                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                          {formatBpsNumber(tabel1Data.umum.ihkPrevYear)}
+                        </td>
+                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                          {formatBpsNumber(tabel1Data.umum.ihkCurr)}
+                        </td>
+                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                          {formatBpsNumber(tabel1Data.umum.infMom)}
+                        </td>
+                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                          {formatBpsNumber(tabel1Data.umum.infYtd)}
+                        </td>
+                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                          {formatBpsNumber(tabel1Data.umum.infYoy)}
+                        </td>
+                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                          {formatBpsAndil(tabel1Data.umum.andilMom)}
+                        </td>
+                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                          {formatBpsAndil(tabel1Data.umum.andilYoy)}
+                        </td>
+                      </tr>
+                    )}
+                    {tabel1Data.rows.map((r, idx) => (
+                      <tr
+                        key={`t1-${r.kelompokKode}`}
+                        onClick={() => {
+                          setSelectedKelompok(r.kelompokKode);
+                          setActiveSubTab('komoditas');
+                        }}
+                        title="Klik untuk filter komoditas kelompok ini"
+                        className={`cursor-pointer text-slate-900 transition-colors hover:bg-orange-100/60 ${
+                          idx % 2 === 0 ? 'bg-amber-50/75' : 'bg-white'
+                        }`}
+                      >
+                        <td className="px-3 py-2 font-medium leading-snug">{r.kelompokNama}</td>
+                        <td className="px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap">
+                          {formatBpsNumber(r.ihkPrevYear)}
+                        </td>
+                        <td className="px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap">
+                          {formatBpsNumber(r.ihkCurr)}
+                        </td>
+                        <td className="px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap">
+                          {formatBpsNumber(r.infMom)}
+                        </td>
+                        <td className="px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap">
+                          {formatBpsNumber(r.infYtd)}
+                        </td>
+                        <td className="px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap">
+                          {formatBpsNumber(r.infYoy)}
+                        </td>
+                        <td className="px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap">
+                          {formatBpsAndil(r.andilMom)}
+                        </td>
+                        <td className="px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap">
+                          {formatBpsAndil(r.andilYoy)}
+                        </td>
+                      </tr>
+                    ))}
+                  </>
                 )}
-                {kelompokData.rows.map((r) => (
-                  <tr
-                    key={`kel-${r.kelompokKode}`}
-                    onClick={() => {
-                      setSelectedKelompok(r.kelompokKode);
-                      setActiveSubTab('komoditas');
-                    }}
-                    title="Klik untuk filter komoditas kelompok ini"
-                    className={`group cursor-pointer hover:bg-slate-50/80 ${
-                      effectiveKelompok === r.kelompokKode ? 'bg-slate-50' : ''
-                    }`}
-                  >
-                    <td className="sticky left-0 z-10 bg-white group-hover:bg-slate-50 px-3 py-2 font-mono text-slate-500 border-r border-slate-100">
-                      {r.kelompokKode}
-                    </td>
-                    <td className="sticky left-14 z-10 bg-white group-hover:bg-slate-50 px-3 py-2 font-semibold text-slate-900 border-r border-slate-100">
-                      {r.kelompokNama}
-                    </td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                      {formatSignedPct(r.infMom, 2)}
-                    </td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums text-rose-700 whitespace-nowrap">
-                      {formatAndil(r.andilPosMom, 4)}
-                    </td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">
-                      {formatAndil(r.andilNegMom, 4)}
-                    </td>
-                    <td
-                      className={`px-3 py-2 text-right font-mono tabular-nums border-r border-slate-100 whitespace-nowrap ${valueTextClass(
-                        r.andilNetoMom
-                      )}`}
-                    >
-                      {formatAndil(r.andilNetoMom, 4)}
-                    </td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                      {formatSignedPct(r.infYoy, 2)}
-                    </td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums text-rose-700 whitespace-nowrap">
-                      {formatAndil(r.andilPosYoy, 4)}
-                    </td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">
-                      {formatAndil(r.andilNegYoy, 4)}
-                    </td>
-                    <td
-                      className={`px-3 py-2 text-right font-mono tabular-nums whitespace-nowrap ${valueTextClass(
-                        r.andilNetoYoy
-                      )}`}
-                    >
-                      {formatAndil(r.andilNetoYoy, 4)}
-                    </td>
-                  </tr>
-                ))}
               </tbody>
             </table>
+
+            <div className="mt-3 pt-2 border-t border-slate-200 text-[11px] leading-relaxed text-slate-600 space-y-0.5">
+              <div className="font-semibold text-slate-700">Keterangan:</div>
+              <div>
+                ¹⁾ Persentase perubahan IHK {periodLabel} terhadap IHK {prevMonthPeriodLabel}
+              </div>
+              <div>
+                ²⁾ Persentase perubahan IHK {periodLabel} terhadap IHK Desember {prevYear}
+              </div>
+              <div>
+                ³⁾ Persentase perubahan IHK {periodLabel} terhadap IHK {prevYearPeriodLabel}
+              </div>
+              <div>~0 = Data sangat kecil mendekati nol</div>
+            </div>
           </div>
         </section>
       )}
