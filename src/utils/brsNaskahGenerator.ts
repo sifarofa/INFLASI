@@ -6,6 +6,7 @@ import {
   getBrsTabel1Kelompok,
 } from './rilisInflasiAnalytics';
 import { BULAN_OPTIONS } from '../data/regions';
+import { escapeAndItalicizeHtml } from './brsItalicize';
 
 export interface BrsNaskahOptions {
   nomorBrs?: string;
@@ -263,8 +264,21 @@ function getArahWord(val: number): 'kenaikan' | 'penurunan' | 'stabilitas' {
   return 'stabilitas';
 }
 
-function roundToTwo(val: number): number {
-  return Math.round((val + Number.EPSILON) * 100) / 100;
+export function roundAndilTwo(val: number): number {
+  if (!Number.isFinite(val)) return 0;
+  const rounded = Math.sign(val) * (Math.round((Math.abs(val) + 1e-12) * 100) / 100);
+  return Object.is(rounded, -0) || Math.abs(rounded) < 1e-9 ? 0 : rounded;
+}
+
+export const ANDIL_POS_EXACT = 0.01 - 1e-9;
+export const ANDIL_NEG_EXACT = -0.01 + 1e-9;
+
+export function isAndilHighlightedPos(val: number): boolean {
+  return Number.isFinite(val) && val >= ANDIL_POS_EXACT;
+}
+
+export function isAndilHighlightedNeg(val: number): boolean {
+  return Number.isFinite(val) && val <= ANDIL_NEG_EXACT;
 }
 
 function buildGroupedAndilClauses(
@@ -276,7 +290,7 @@ function buildGroupedAndilClauses(
   const filtered = items
     .filter((r) => {
       const v = r[field];
-      return sign === 'pos' ? roundToTwo(v) >= 0.01 : roundToTwo(v) <= -0.01;
+      return sign === 'pos' ? isAndilHighlightedPos(v) : isAndilHighlightedNeg(v);
     })
     .sort((a, b) => Math.abs(b[field]) - Math.abs(a[field]))
     .slice(0, maxItems);
@@ -286,7 +300,7 @@ function buildGroupedAndilClauses(
   // Group by rounded 2-decimal absolute magnitude preserving descending order
   const groups: Array<{ mag: number; names: string[] }> = [];
   for (const r of filtered) {
-    const mag = Math.abs(roundToTwo(r[field]));
+    const mag = Math.abs(roundAndilTwo(r[field]));
     const name = lowerPreserveAcronyms(r.namaKomoditas);
     const last = groups[groups.length - 1];
     if (last && Math.abs(last.mag - mag) < 1e-6) {
@@ -607,14 +621,14 @@ export function generateBrsNaskah(
     bagian1AfterTabel.push(formatGroupRatesSentence(tabel1.rows, 'infYoy', 'rate'));
   }
 
-  // Dominant YoY commodities (top 10 names)
+  // Dominant YoY commodities (strict unrounded >= 0,0100 / <= -0,0100, top 10 names)
   const yoyPosTop = flag3Curr
-    .filter((r) => r.andilYoy >= 0.005)
+    .filter((r) => r.andilYoy >= ANDIL_POS_EXACT)
     .sort((a, b) => b.andilYoy - a.andilYoy)
     .slice(0, 10)
     .map((r) => lowerPreserveAcronyms(r.namaKomoditas));
   const yoyNegTop = flag3Curr
-    .filter((r) => r.andilYoy <= -0.005)
+    .filter((r) => r.andilYoy <= ANDIL_NEG_EXACT)
     .sort((a, b) => a.andilYoy - b.andilYoy)
     .slice(0, 10)
     .map((r) => lowerPreserveAcronyms(r.namaKomoditas));
@@ -634,14 +648,14 @@ export function generateBrsNaskah(
     bagian1AfterTabel.push(p);
   }
 
-  // Dominant MtM commodities (put direction matching umum.infMom first)
+  // Dominant MtM commodities (strict unrounded >= 0,0100 / <= -0,0100, put direction matching umum.infMom first)
   const momPosTop = flag3Curr
-    .filter((r) => r.andilMom >= 0.005)
+    .filter((r) => r.andilMom >= ANDIL_POS_EXACT)
     .sort((a, b) => b.andilMom - a.andilMom)
     .slice(0, 10)
     .map((r) => lowerPreserveAcronyms(r.namaKomoditas));
   const momNegTop = flag3Curr
-    .filter((r) => r.andilMom <= -0.005)
+    .filter((r) => r.andilMom <= ANDIL_NEG_EXACT)
     .sort((a, b) => a.andilMom - b.andilMom)
     .slice(0, 10)
     .map((r) => lowerPreserveAcronyms(r.namaKomoditas));
@@ -720,8 +734,7 @@ export function generateBrsNaskah(
     const grpItems = flag3Curr.filter((r) => r.kelompokKode === row.kelompokKode);
     const p3Parts: string[] = [];
 
-    const andilYoyRounded = roundToTwo(row.andilYoy);
-    if (Math.abs(andilYoyRounded) >= 0.01) {
+    if (row.andilYoy >= ANDIL_POS_EXACT || row.andilYoy <= ANDIL_NEG_EXACT) {
       const kind = row.andilYoy >= 0 ? 'inflasi' : 'deflasi';
       p3Parts.push(
         `Kelompok ini pada ${periodLabel} memberikan andil/sumbangan ${kind} y-on-y sebesar ${formatIdAbs(
@@ -754,8 +767,7 @@ export function generateBrsNaskah(
       );
     }
 
-    const andilMomRounded = roundToTwo(row.andilMom);
-    if (Math.abs(andilMomRounded) >= 0.01) {
+    if (row.andilMom >= ANDIL_POS_EXACT || row.andilMom <= ANDIL_NEG_EXACT) {
       const kind = row.andilMom >= 0 ? 'inflasi' : 'deflasi';
       p3Parts.push(
         `Sementara kelompok ini pada ${periodLabel} memberikan andil/sumbangan ${kind} m-to-m sebesar ${formatIdAbs(
@@ -1078,14 +1090,28 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-export function buildWordDocHtml(doc: BrsNaskahDocument, includeSubKelompok = true): string {
+export interface BrsWordChartImagesPayload {
+  gambar1YoyPng?: string;
+}
+
+export function buildWordDocHtml(
+  doc: BrsNaskahDocument,
+  includeSubKelompok = true,
+  chartImages?: BrsWordChartImagesPayload
+): string {
+  const renderImg = (src: string | undefined, alt: string) =>
+    src
+      ? `<div style="margin:14px 0 16px;text-align:center;"><img src="${src}" alt="${escapeHtml(
+          alt
+        )}" style="max-width:100%;height:auto;" /></div>`
+      : '';
   const t1RowsHtml = [...(doc.tabel1.umum ? [doc.tabel1.umum] : []), ...doc.tabel1.rows]
     .map((r, idx) => {
       const isUmum = r.kelompokKode === '0';
       const bg = isUmum ? '#ffffff' : idx % 2 === 1 ? '#fff7ed' : '#ffffff';
       const weight = isUmum ? 'font-weight:bold;' : '';
       return `<tr style="background:${bg};${weight}">
-        <td style="padding:5px 7px;border-bottom:1px solid #fed7aa;">${escapeHtml(r.kelompokNama)}</td>
+        <td style="padding:5px 7px;border-bottom:1px solid #fed7aa;">${escapeAndItalicizeHtml(r.kelompokNama)}</td>
         <td style="padding:5px 7px;text-align:right;border-bottom:1px solid #fed7aa;">${formatIdDecimal(r.ihkPrevYear, 2)}</td>
         <td style="padding:5px 7px;text-align:right;border-bottom:1px solid #fed7aa;">${formatIdDecimal(r.ihkCurr, 2)}</td>
         <td style="padding:5px 7px;text-align:right;border-bottom:1px solid #fed7aa;">${formatIdDecimal(r.infMom, 2)}</td>
@@ -1101,11 +1127,11 @@ export function buildWordDocHtml(doc: BrsNaskahDocument, includeSubKelompok = tr
     ? doc.subBagianKelompok
         .map(
           (sub) => `
-      <h3 style="color:#ea580c;font-size:11.5pt;margin:14px 0 4px;">${escapeHtml(
+      <h3 style="color:#ea580c;font-size:11.5pt;margin:14px 0 4px;">${escapeAndItalicizeHtml(
         sub.nomor
-      )}. ${escapeHtml(sub.judul)}</h3>
+      )}. ${escapeAndItalicizeHtml(sub.judul)}</h3>
       ${sub.paragraphs
-        .map((p) => `<p style="text-align:justify;margin:0 0 7px;line-height:1.45;">${escapeHtml(p)}</p>`)
+        .map((p) => `<p style="text-align:justify;margin:0 0 7px;line-height:1.45;">${escapeAndItalicizeHtml(p)}</p>`)
         .join('')}`
         )
         .join('')
@@ -1114,7 +1140,7 @@ export function buildWordDocHtml(doc: BrsNaskahDocument, includeSubKelompok = tr
   const t2RowsHtml = doc.bagian2.rows
     .map(
       (r, idx) => `<tr style="background:${idx % 2 === 0 ? '#fff7ed' : '#ffffff'};">
-        <td style="padding:5px 7px;border-bottom:1px solid #fed7aa;">${escapeHtml(r.label)}</td>
+        <td style="padding:5px 7px;border-bottom:1px solid #fed7aa;">${escapeAndItalicizeHtml(r.label)}</td>
         ${r.values
           .map(
             (v) =>
@@ -1131,7 +1157,7 @@ export function buildWordDocHtml(doc: BrsNaskahDocument, includeSubKelompok = tr
   const b3Html = doc.bagian3
     ? `
     <h2 style="color:#ea580c;font-size:12.5pt;margin:18px 0 6px;">3. Indeks Harga Konsumen dan Inflasi Antarwilayah Cakupan IHK</h2>
-    <p style="text-align:justify;margin:0 0 10px;line-height:1.45;">${escapeHtml(doc.bagian3.intro)}</p>
+    <p style="text-align:justify;margin:0 0 10px;line-height:1.45;">${escapeAndItalicizeHtml(doc.bagian3.intro)}</p>
     <p style="color:#ea580c;font-size:10pt;font-weight:bold;margin:8px 0 6px;">Tabel 3. Perbandingan IHK dan Tingkat Inflasi Kabupaten/Kota Cakupan IHK di Provinsi Kalimantan Barat (2022=100), ${escapeHtml(
       doc.periodLabel
     )}</p>
@@ -1140,9 +1166,9 @@ export function buildWordDocHtml(doc: BrsNaskahDocument, includeSubKelompok = tr
         <tr style="background:#f97316;color:#ffffff;font-weight:bold;">
           <th style="padding:6px 7px;text-align:left;">KABUPATEN/KOTA</th>
           <th style="padding:6px 7px;text-align:right;">IHK</th>
-          <th style="padding:6px 7px;text-align:right;">Inflasi m-to-m (%)</th>
-          <th style="padding:6px 7px;text-align:right;">Inflasi y-on-y (%)</th>
-          <th style="padding:6px 7px;text-align:right;">Inflasi y-to-d (%)</th>
+          <th style="padding:6px 7px;text-align:right;">Inflasi <i>m-to-m</i> (%)</th>
+          <th style="padding:6px 7px;text-align:right;">Inflasi <i>y-on-y</i> (%)</th>
+          <th style="padding:6px 7px;text-align:right;">Inflasi <i>y-to-d</i> (%)</th>
         </tr>
         <tr style="background:#ffedd5;color:#334155;font-size:8pt;">
           <th style="padding:3px;text-align:center;">(1)</th>
@@ -1181,7 +1207,7 @@ export function buildWordDocHtml(doc: BrsNaskahDocument, includeSubKelompok = tr
     </table>
     <div style="font-size:8.5pt;color:#475569;line-height:1.4;">
       <div><strong>Keterangan:</strong></div>
-      ${doc.bagian3.footnotes.map((fn) => `<div>${escapeHtml(fn)}</div>`).join('')}
+      ${doc.bagian3.footnotes.map((fn) => `<div>${escapeAndItalicizeHtml(fn)}</div>`).join('')}
     </div>`
     : '';
 
@@ -1199,7 +1225,7 @@ export function buildWordDocHtml(doc: BrsNaskahDocument, includeSubKelompok = tr
   <div style="font-size:9.5pt;color:#475569;margin-bottom:8px;">${escapeHtml(
     doc.nomorBrs
   )}, ${escapeHtml(doc.tanggalRilis)}</div>
-  <h1 style="color:#ea580c;font-size:16pt;margin:0 0 12px;border-bottom:2px solid #f59e0b;padding-bottom:6px;">${escapeHtml(
+  <h1 style="color:#ea580c;font-size:16pt;margin:0 0 12px;border-bottom:2px solid #f59e0b;padding-bottom:6px;">${escapeAndItalicizeHtml(
     doc.judul
   )}</h1>
 
@@ -1207,17 +1233,17 @@ export function buildWordDocHtml(doc: BrsNaskahDocument, includeSubKelompok = tr
     ${doc.ringkasanBullets
       .map(
         (b) =>
-          `<li style="text-align:justify;margin-bottom:7px;line-height:1.45;">${escapeHtml(b)}</li>`
+          `<li style="text-align:justify;margin-bottom:7px;line-height:1.45;">${escapeAndItalicizeHtml(b)}</li>`
       )
       .join('')}
   </ul>
 
   <h2 style="color:#ea580c;font-size:12.5pt;margin:16px 0 6px;">1. Indeks Harga Konsumen/Inflasi Menurut Kelompok</h2>
-  <p style="text-align:justify;margin:0 0 10px;line-height:1.45;">${escapeHtml(
+  <p style="text-align:justify;margin:0 0 10px;line-height:1.45;">${escapeAndItalicizeHtml(
     doc.bagian1Intro
   )}</p>
 
-  <p style="color:#ea580c;font-size:10pt;font-weight:bold;margin:8px 0 6px;">Tabel 1. IHK dan Tingkat Inflasi Month to Month (m-to-m), Year to Date (y-to-d), dan Year on Year (y-on-y) ${escapeHtml(
+  <p style="color:#ea580c;font-size:10pt;font-weight:bold;margin:8px 0 6px;">Tabel 1. IHK dan Tingkat Inflasi <i>Month to Month</i> (<i>m-to-m</i>), <i>Year to Date</i> (<i>y-to-d</i>), dan <i>Year on Year</i> (<i>y-on-y</i>) ${escapeHtml(
     doc.regionDisplayName
   )} Menurut Kelompok Pengeluaran (2022=100), ${escapeHtml(doc.periodLabel)}</p>
   <table style="width:100%;border-collapse:collapse;font-size:8.5pt;margin-bottom:6px;">
@@ -1226,11 +1252,11 @@ export function buildWordDocHtml(doc: BrsNaskahDocument, includeSubKelompok = tr
         <th style="padding:6px 7px;text-align:left;">Kelompok Pengeluaran</th>
         <th style="padding:6px 7px;text-align:right;">IHK ${escapeHtml(doc.prevYearPeriodLabel)}</th>
         <th style="padding:6px 7px;text-align:right;">IHK ${escapeHtml(doc.periodLabel)}</th>
-        <th style="padding:6px 7px;text-align:right;">Inflasi m-to-m (%)</th>
-        <th style="padding:6px 7px;text-align:right;">Inflasi y-to-d (%)</th>
-        <th style="padding:6px 7px;text-align:right;">Inflasi y-on-y (%)</th>
-        <th style="padding:6px 7px;text-align:right;">Andil m-to-m (%)</th>
-        <th style="padding:6px 7px;text-align:right;">Andil y-on-y (%)</th>
+        <th style="padding:6px 7px;text-align:right;">Inflasi <i>m-to-m</i> (%)</th>
+        <th style="padding:6px 7px;text-align:right;">Inflasi <i>y-to-d</i> (%)</th>
+        <th style="padding:6px 7px;text-align:right;">Inflasi <i>y-on-y</i> (%)</th>
+        <th style="padding:6px 7px;text-align:right;">Andil <i>m-to-m</i> (%)</th>
+        <th style="padding:6px 7px;text-align:right;">Andil <i>y-on-y</i> (%)</th>
       </tr>
       <tr style="background:#ffedd5;color:#334155;font-size:8pt;">
         <th style="padding:3px;text-align:center;">(1)</th>
@@ -1254,14 +1280,14 @@ export function buildWordDocHtml(doc: BrsNaskahDocument, includeSubKelompok = tr
   </div>
 
   ${doc.bagian1AfterTabel
-    .map((p) => `<p style="text-align:justify;margin:0 0 8px;line-height:1.45;">${escapeHtml(p)}</p>`)
+    .map((p) => `<p style="text-align:justify;margin:0 0 8px;line-height:1.45;">${escapeAndItalicizeHtml(p)}</p>`)
     .join('')}
 
   ${subHtml}
 
   <h2 style="color:#ea580c;font-size:12.5pt;margin:18px 0 6px;">2. Perbandingan Inflasi Antar Tahun</h2>
-  <p style="text-align:justify;margin:0 0 10px;line-height:1.45;">${escapeHtml(doc.bagian2.intro)}</p>
-  <p style="color:#ea580c;font-size:10pt;font-weight:bold;margin:8px 0 6px;">Tabel 2. Tingkat Inflasi Month to Month (m-to-m), Year to Date (y-to-d), dan Year on Year (y-on-y) ${escapeHtml(
+  <p style="text-align:justify;margin:0 0 10px;line-height:1.45;">${escapeAndItalicizeHtml(doc.bagian2.intro)}</p>
+  <p style="color:#ea580c;font-size:10pt;font-weight:bold;margin:8px 0 6px;">Tabel 2. Tingkat Inflasi <i>Month to Month</i> (<i>m-to-m</i>), <i>Year to Date</i> (<i>y-to-d</i>), dan <i>Year on Year</i> (<i>y-on-y</i>) ${escapeHtml(
     doc.regionDisplayName
   )}, ${doc.bagian2.years[0]}–${doc.bagian2.years[2]} (Persen)</p>
   <table style="width:100%;border-collapse:collapse;font-size:9pt;margin-bottom:10px;">
@@ -1281,6 +1307,8 @@ export function buildWordDocHtml(doc: BrsNaskahDocument, includeSubKelompok = tr
     </thead>
     <tbody>${t2RowsHtml}</tbody>
   </table>
+
+  ${renderImg(chartImages?.gambar1YoyPng, 'Gambar 1. Tingkat Inflasi Year on Year (y-on-y)')}
 
   ${b3Html}
 </body>

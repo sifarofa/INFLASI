@@ -417,6 +417,217 @@ export function getBrsTabel1Kelompok(
   return { rows, umum };
 }
 
+export interface BrsSubKelompokRow {
+  kodeSubkelompok: string;
+  namaSubkelompok: string;
+  kelompokKode: string;
+  kelompokNama: string;
+  ihkPrevYear: number | null;
+  ihkCurr: number;
+  infMom: number;
+  infYtd: number;
+  infYoy: number;
+  andilMom: number;
+  andilYtd: number;
+  andilYoy: number;
+  commodityCount: number;
+}
+
+export function getBrsSubKelompokBreakdown(
+  records: RilisInflasiRecord[],
+  tahun: number,
+  bulan: number,
+  kodeKota: string
+): {
+  rows: BrsSubKelompokRow[];
+  kelompokHeaders: Map<string, BrsTabel1KelompokRow>;
+} {
+  const tabel1 = getBrsTabel1Kelompok(records, tahun, bulan, kodeKota);
+  const kelompokHeaders = new Map<string, BrsTabel1KelompokRow>();
+  for (const k of tabel1.rows) {
+    kelompokHeaders.set(k.kelompokKode, k);
+  }
+
+  const prevYearSubMap = new Map<string, RilisInflasiRecord>();
+  const currSubList: RilisInflasiRecord[] = [];
+  const currFlag3List: RilisInflasiRecord[] = [];
+
+  for (const r of records) {
+    if (r.kodeKota !== kodeKota || r.bulan !== bulan) continue;
+    if (r.tahun === tahun) {
+      if (r.flag === 2) currSubList.push(r);
+      else if (r.flag === 3) currFlag3List.push(r);
+    } else if (r.tahun === tahun - 1 && r.flag === 2) {
+      prevYearSubMap.set(r.kodeKomoditas, r);
+    }
+  }
+
+  // Count matching flag === 3 commodities per 3-digit subkelompok prefix
+  const commCountBySub = new Map<string, number>();
+  for (const c of currFlag3List) {
+    const cleanCode = c.kodeKomoditas.replace(/\D/g, '');
+    if (cleanCode.length >= 3) {
+      const subPrefix = cleanCode.slice(0, 3);
+      commCountBySub.set(subPrefix, (commCountBySub.get(subPrefix) ?? 0) + 1);
+    }
+  }
+
+  // Deduplicate by subkelompok code (keep last if duplicate)
+  const uniqueSubMap = new Map<string, RilisInflasiRecord>();
+  for (const s of currSubList) {
+    uniqueSubMap.set(s.kodeKomoditas, s);
+  }
+
+  const rows: BrsSubKelompokRow[] = Array.from(uniqueSubMap.values())
+    .map((s) => {
+      const cleanSub = s.kodeKomoditas.replace(/\D/g, '').padStart(3, '0').slice(0, 3);
+      const kKode = s.kelompokKode && s.kelompokKode !== '0'
+        ? s.kelompokKode.padStart(2, '0').slice(0, 2)
+        : cleanSub.slice(0, 2);
+      const prev = prevYearSubMap.get(s.kodeKomoditas) ?? prevYearSubMap.get(cleanSub) ?? null;
+      return {
+        kodeSubkelompok: cleanSub,
+        namaSubkelompok: s.namaKomoditas,
+        kelompokKode: kKode,
+        kelompokNama:
+          KELOMPOK_TITLE_MAP[kKode] ??
+          kelompokHeaders.get(kKode)?.kelompokNama ??
+          s.kelompokNama ??
+          KELOMPOK_NAME_MAP[kKode] ??
+          `Kelompok ${kKode}`,
+        ihkPrevYear: prev && Number.isFinite(prev.ihk) && prev.ihk > 0 ? prev.ihk : null,
+        ihkCurr: Number.isFinite(s.ihk) ? s.ihk : 0,
+        infMom: Number.isFinite(s.infMom) ? s.infMom : 0,
+        infYtd: Number.isFinite(s.infYtd) ? s.infYtd : 0,
+        infYoy: Number.isFinite(s.infYoy) ? s.infYoy : 0,
+        andilMom: Number.isFinite(s.andilMom) ? s.andilMom : 0,
+        andilYtd: Number.isFinite(s.andilYtd) ? s.andilYtd : 0,
+        andilYoy: Number.isFinite(s.andilYoy) ? s.andilYoy : 0,
+        commodityCount: commCountBySub.get(cleanSub) ?? 0,
+      };
+    })
+    .sort((a, b) => {
+      const kc = a.kelompokKode.localeCompare(b.kelompokKode);
+      if (kc !== 0) return kc;
+      return a.kodeSubkelompok.localeCompare(b.kodeSubkelompok);
+    });
+
+  return { rows, kelompokHeaders };
+}
+
+export interface BrsTrendPoint {
+  tahun: number;
+  bulan: number;
+  label: string;
+  ihk: number;
+  infMom: number;
+  infYtd: number;
+  infYoy: number;
+}
+
+export function getBrsInflationTrendSeries(
+  records: RilisInflasiRecord[],
+  tahun: number,
+  bulan: number,
+  kodeKota: string,
+  maxMonths = 13
+): BrsTrendPoint[] {
+  const endSerial = tahun * 12 + (bulan - 1);
+  const startSerial = endSerial - (maxMonths - 1);
+  const map = new Map<number, RilisInflasiRecord>();
+
+  for (const r of records) {
+    if (r.kodeKota !== kodeKota || r.flag !== 0) continue;
+    const serial = r.tahun * 12 + (r.bulan - 1);
+    if (serial < startSerial || serial > endSerial) continue;
+    map.set(serial, r);
+  }
+
+  return Array.from(map.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([, r]) => ({
+      tahun: r.tahun,
+      bulan: r.bulan,
+      label: formatShortBulanTahun(r.tahun, r.bulan),
+      ihk: Number.isFinite(r.ihk) ? r.ihk : 0,
+      infMom: Number.isFinite(r.infMom) ? r.infMom : 0,
+      infYtd: Number.isFinite(r.infYtd) ? r.infYtd : 0,
+      infYoy: Number.isFinite(r.infYoy) ? r.infYoy : 0,
+    }));
+}
+
+export interface BrsYoyMonthComparisonPoint {
+  bulan: number;
+  label: string; // 'Jan', ..., 'Ags', ..., 'Des'
+  y0: number | null; // tahun - 2
+  y1: number | null; // tahun - 1
+  y2: number | null; // tahun (only <= active bulan)
+}
+
+export interface BrsYoyMonthlyComparisonSeries {
+  years: [number, number, number];
+  points: BrsYoyMonthComparisonPoint[];
+  hasAnyData: boolean;
+}
+
+const BRS_MONTH_SHORT_LABELS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'Mei',
+  'Jun',
+  'Jul',
+  'Ags',
+  'Sep',
+  'Okt',
+  'Nov',
+  'Des',
+] as const;
+
+export function getBrsGambar1YoyMonthlyComparison(
+  records: RilisInflasiRecord[],
+  tahun: number,
+  bulan: number,
+  kodeKota: string
+): BrsYoyMonthlyComparisonSeries {
+  const y0 = tahun - 2;
+  const y1 = tahun - 1;
+  const y2 = tahun;
+  const lookup = new Map<string, number>();
+
+  for (const r of records) {
+    if (r.kodeKota !== kodeKota || r.flag !== 0) continue;
+    if (r.tahun !== y0 && r.tahun !== y1 && r.tahun !== y2) continue;
+    if (r.tahun === y2 && r.bulan > bulan) continue;
+    if (r.bulan < 1 || r.bulan > 12) continue;
+    if (!Number.isFinite(r.infYoy)) continue;
+    lookup.set(`${r.tahun}-${r.bulan}`, r.infYoy);
+  }
+
+  let hasAnyData = false;
+  const points: BrsYoyMonthComparisonPoint[] = [];
+  for (let m = 1; m <= 12; m++) {
+    const v0 = lookup.get(`${y0}-${m}`) ?? null;
+    const v1 = lookup.get(`${y1}-${m}`) ?? null;
+    const v2 = m <= bulan ? (lookup.get(`${y2}-${m}`) ?? null) : null;
+    if (v0 !== null || v1 !== null || v2 !== null) hasAnyData = true;
+    points.push({
+      bulan: m,
+      label: BRS_MONTH_SHORT_LABELS[m - 1],
+      y0: v0,
+      y1: v1,
+      y2: v2,
+    });
+  }
+
+  return {
+    years: [y0, y1, y2],
+    points,
+    hasAnyData,
+  };
+}
+
 export function getBrsKabKotaGeneralTable(
   records: RilisInflasiRecord[],
   tahun: number,

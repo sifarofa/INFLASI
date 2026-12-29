@@ -10,6 +10,24 @@ import {
   getDefaultNomorBrs,
 } from '../../utils/brsNaskahGenerator';
 import { CompactToolbar } from '../ui/CompactToolbar';
+import { getBrsGambar1YoyMonthlyComparison } from '../../utils/rilisInflasiAnalytics';
+import { buildBrsWordChartImages } from '../../utils/brsNaskahChartImages';
+import { BrsGambar1YoyChart } from './BrsNaskahCharts';
+import { splitItalicSegments } from '../../utils/brsItalicize';
+
+const ItalicText: React.FC<{ text: string }> = ({ text }) => (
+  <>
+    {splitItalicSegments(text).map((seg, idx) =>
+      seg.italic ? (
+        <em key={idx} className="italic">
+          {seg.text}
+        </em>
+      ) : (
+        <React.Fragment key={idx}>{seg.text}</React.Fragment>
+      )
+    )}
+  </>
+);
 
 interface BrsNaskahViewProps {
   records: RilisInflasiRecord[];
@@ -41,6 +59,7 @@ export const BrsNaskahView: React.FC<BrsNaskahViewProps> = ({
   const [nomorBrs, setNomorBrs] = useState<string>(() => getDefaultNomorBrs(tahun, bulan));
   const [tanggalRilis, setTanggalRilis] = useState<string>('');
   const [includeSubKelompok, setIncludeSubKelompok] = useState(true);
+  const [includeCharts, setIncludeCharts] = useState(true);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -55,6 +74,11 @@ export const BrsNaskahView: React.FC<BrsNaskahViewProps> = ({
         tanggalRilis,
       }),
     [records, tahun, bulan, activeRegion, activeRegionLabel, nomorBrs, tanggalRilis]
+  );
+
+  const yoyMonthlySeries = useMemo(
+    () => getBrsGambar1YoyMonthlyComparison(records, tahun, bulan, activeRegion),
+    [records, tahun, bulan, activeRegion]
   );
 
   const handleCopyText = async (id: string, text: string) => {
@@ -84,7 +108,10 @@ export const BrsNaskahView: React.FC<BrsNaskahViewProps> = ({
   };
 
   const handleDownloadDoc = () => {
-    const html = buildWordDocHtml(doc, includeSubKelompok);
+    const chartImages = includeCharts
+      ? buildBrsWordChartImages(doc, yoyMonthlySeries)
+      : undefined;
+    const html = buildWordDocHtml(doc, includeSubKelompok, chartImages);
     downloadBlob(
       html,
       `Naskah_BRS_IHK_${activeRegion}_${tahun}_${String(bulan).padStart(2, '0')}.doc`,
@@ -140,6 +167,15 @@ export const BrsNaskahView: React.FC<BrsNaskahViewProps> = ({
                 className="h-3.5 w-3.5 rounded border-slate-300 text-orange-600 focus:ring-orange-500"
               />
               <span>Sertakan 1.1–1.11</span>
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer select-none whitespace-nowrap">
+              <input
+                type="checkbox"
+                checked={includeCharts}
+                onChange={(e) => setIncludeCharts(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-slate-300 text-orange-600 focus:ring-orange-500"
+              />
+              <span>Sertakan Grafik</span>
             </label>
             <button
               type="button"
@@ -250,10 +286,10 @@ export const BrsNaskahView: React.FC<BrsNaskahViewProps> = ({
                 </span>
               </div>
               <h2 className="text-xl sm:text-2xl font-bold text-orange-600 leading-snug">
-                {doc.judul}
+                <ItalicText text={doc.judul} />
               </h2>
               <p className="text-xs font-medium text-slate-700 bg-orange-50/80 border-l-4 border-orange-500 px-3 py-2 mt-2 leading-relaxed">
-                {doc.coverHighlight}
+                <ItalicText text={doc.coverHighlight} />
               </p>
             </header>
 
@@ -270,7 +306,9 @@ export const BrsNaskahView: React.FC<BrsNaskahViewProps> = ({
               </div>
               <ul className="space-y-2.5 text-[13.5px] leading-relaxed text-justify list-disc pl-5 marker:text-orange-500">
                 {doc.ringkasanBullets.map((b, i) => (
-                  <li key={`ring-${i}`}>{b}</li>
+                  <li key={`ring-${i}`}>
+                    <ItalicText text={b} />
+                  </li>
                 ))}
               </ul>
             </section>
@@ -292,13 +330,17 @@ export const BrsNaskahView: React.FC<BrsNaskahViewProps> = ({
                 )}
               </div>
 
-              <p className="text-[13.5px] leading-relaxed text-justify">{doc.bagian1Intro}</p>
+              <p className="text-[13.5px] leading-relaxed text-justify">
+                <ItalicText text={doc.bagian1Intro} />
+              </p>
 
               {/* Tabel 1 */}
               <div className="space-y-1.5">
                 <div className="text-xs font-bold text-orange-600 leading-snug">
-                  Tabel 1 &nbsp; IHK dan Tingkat Inflasi Month to Month (m-to-m), Year to Date
-                  (y-to-d), dan Year on Year (y-on-y) {doc.regionDisplayName} Menurut Kelompok
+                  Tabel 1 &nbsp; IHK dan Tingkat Inflasi <em className="italic">Month to Month</em> (
+                  <em className="italic">m-to-m</em>), <em className="italic">Year to Date</em> (
+                  <em className="italic">y-to-d</em>), dan <em className="italic">Year on Year</em> (
+                  <em className="italic">y-on-y</em>) {doc.regionDisplayName} Menurut Kelompok
                   Pengeluaran (2022=100), {doc.periodLabel}
                 </div>
                 <div className="overflow-x-auto border border-orange-200 rounded-sm">
@@ -317,23 +359,33 @@ export const BrsNaskahView: React.FC<BrsNaskahViewProps> = ({
                           <div>{doc.periodLabel}</div>
                         </th>
                         <th className="px-2 py-2 text-center font-bold border-r border-white/25 leading-tight">
-                          <div>Inflasi m-to-m</div>
+                          <div>
+                            Inflasi <em className="italic">m-to-m</em>
+                          </div>
                           <div>{doc.periodLabel}¹⁾ (%)</div>
                         </th>
                         <th className="px-2 py-2 text-center font-bold border-r border-white/25 leading-tight">
-                          <div>Inflasi y-to-d</div>
+                          <div>
+                            Inflasi <em className="italic">y-to-d</em>
+                          </div>
                           <div>{doc.periodLabel}²⁾ (%)</div>
                         </th>
                         <th className="px-2 py-2 text-center font-bold border-r border-white/25 leading-tight">
-                          <div>Inflasi y-on-y</div>
+                          <div>
+                            Inflasi <em className="italic">y-on-y</em>
+                          </div>
                           <div>{doc.periodLabel}³⁾ (%)</div>
                         </th>
                         <th className="px-2 py-2 text-center font-bold border-r border-white/25 leading-tight">
-                          <div>Andil m-to-m</div>
+                          <div>
+                            Andil <em className="italic">m-to-m</em>
+                          </div>
                           <div>{doc.periodLabel} (%)</div>
                         </th>
                         <th className="px-2 py-2 text-center font-bold leading-tight">
-                          <div>Andil y-on-y</div>
+                          <div>
+                            Andil <em className="italic">y-on-y</em>
+                          </div>
                           <div>{doc.periodLabel} (%)</div>
                         </th>
                       </tr>
@@ -351,7 +403,9 @@ export const BrsNaskahView: React.FC<BrsNaskahViewProps> = ({
                     <tbody className="divide-y divide-amber-200/70">
                       {doc.tabel1.umum && (
                         <tr className="bg-white font-bold text-slate-900 border-b border-amber-300/80">
-                          <td className="px-2.5 py-1.5">{doc.tabel1.umum.kelompokNama}</td>
+                          <td className="px-2.5 py-1.5">
+                            <ItalicText text={doc.tabel1.umum.kelompokNama} />
+                          </td>
                           <td className="px-2 py-1.5 text-right font-mono tabular-nums">
                             {formatIdDecimal(doc.tabel1.umum.ihkPrevYear, 2)}
                           </td>
@@ -427,7 +481,9 @@ export const BrsNaskahView: React.FC<BrsNaskahViewProps> = ({
 
               <div className="space-y-3 text-[13.5px] leading-relaxed text-justify">
                 {doc.bagian1AfterTabel.map((p, idx) => (
-                  <p key={`b1a-${idx}`}>{p}</p>
+                  <p key={`b1a-${idx}`}>
+                    <ItalicText text={p} />
+                  </p>
                 ))}
               </div>
             </section>
@@ -439,7 +495,7 @@ export const BrsNaskahView: React.FC<BrsNaskahViewProps> = ({
                   <div key={`sub-${sub.kode}`} className="space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <h4 className="text-[14px] font-bold text-orange-600">
-                        {sub.nomor}. {sub.judul}
+                        {sub.nomor}. <ItalicText text={sub.judul} />
                       </h4>
                       {renderSectionCopyButton(
                         `sub-${sub.kode}`,
@@ -448,7 +504,9 @@ export const BrsNaskahView: React.FC<BrsNaskahViewProps> = ({
                     </div>
                     <div className="space-y-2 text-[13.5px] leading-relaxed text-justify">
                       {sub.paragraphs.map((p, i) => (
-                        <p key={`sub-${sub.kode}-p${i}`}>{p}</p>
+                        <p key={`sub-${sub.kode}-p${i}`}>
+                          <ItalicText text={p} />
+                        </p>
                       ))}
                     </div>
                   </div>
@@ -467,12 +525,16 @@ export const BrsNaskahView: React.FC<BrsNaskahViewProps> = ({
                   ['2. Perbandingan Inflasi Antar Tahun', doc.bagian2.intro].join('\n')
                 )}
               </div>
-              <p className="text-[13.5px] leading-relaxed text-justify">{doc.bagian2.intro}</p>
+              <p className="text-[13.5px] leading-relaxed text-justify">
+                <ItalicText text={doc.bagian2.intro} />
+              </p>
 
               <div className="space-y-1.5">
                 <div className="text-xs font-bold text-orange-600 leading-snug">
-                  Tabel 2 &nbsp; Tingkat Inflasi Month to Month (m-to-m), Year to Date (y-to-d), dan
-                  Year on Year (y-on-y) {doc.regionDisplayName}, {doc.bagian2.years[0]}–
+                  Tabel 2 &nbsp; Tingkat Inflasi <em className="italic">Month to Month</em> (
+                  <em className="italic">m-to-m</em>), <em className="italic">Year to Date</em> (
+                  <em className="italic">y-to-d</em>), dan <em className="italic">Year on Year</em> (
+                  <em className="italic">y-on-y</em>) {doc.regionDisplayName}, {doc.bagian2.years[0]}–
                   {doc.bagian2.years[2]} (Persen)
                 </div>
                 <div className="overflow-x-auto border border-orange-200 rounded-sm">
@@ -506,7 +568,9 @@ export const BrsNaskahView: React.FC<BrsNaskahViewProps> = ({
                           key={`t2r-${row.label}`}
                           className={idx % 2 === 0 ? 'bg-amber-50/75' : 'bg-white'}
                         >
-                          <td className="px-3 py-1.5 font-medium">{row.label}</td>
+                          <td className="px-3 py-1.5 font-medium">
+                            <ItalicText text={row.label} />
+                          </td>
                           {row.values.map((v, vi) => (
                             <td
                               key={`t2v-${row.label}-${vi}`}
@@ -521,6 +585,12 @@ export const BrsNaskahView: React.FC<BrsNaskahViewProps> = ({
                   </table>
                 </div>
               </div>
+
+              {includeCharts && (
+                <div className="pt-2">
+                  <BrsGambar1YoyChart doc={doc} series={yoyMonthlySeries} />
+                </div>
+              )}
             </section>
 
             {/* Bagian 3: Antarwilayah Cakupan IHK */}
@@ -538,7 +608,9 @@ export const BrsNaskahView: React.FC<BrsNaskahViewProps> = ({
                     ].join('\n')
                   )}
                 </div>
-                <p className="text-[13.5px] leading-relaxed text-justify">{doc.bagian3.intro}</p>
+                <p className="text-[13.5px] leading-relaxed text-justify">
+                  <ItalicText text={doc.bagian3.intro} />
+                </p>
 
                 <div className="space-y-1.5">
                   <div className="text-xs font-bold text-orange-600 leading-snug">
@@ -567,13 +639,13 @@ export const BrsNaskahView: React.FC<BrsNaskahViewProps> = ({
                             IHK
                           </th>
                           <th className="px-2.5 py-1.5 text-center font-bold border-r border-white/25">
-                            Inflasi m-to-m (%)
+                            Inflasi <em className="italic">m-to-m</em> (%)
                           </th>
                           <th className="px-2.5 py-1.5 text-center font-bold border-r border-white/25">
-                            Inflasi y-on-y (%)
+                            Inflasi <em className="italic">y-on-y</em> (%)
                           </th>
                           <th className="px-2.5 py-1.5 text-center font-bold">
-                            Inflasi y-to-d (%)
+                            Inflasi <em className="italic">y-to-d</em> (%)
                           </th>
                         </tr>
                         <tr className="bg-orange-100/80 text-slate-700 text-[10.5px] font-semibold">

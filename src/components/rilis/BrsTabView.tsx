@@ -13,13 +13,19 @@ import { exportTableToXlsx } from '../../utils/rilisExcelAndChartExport';
 import { type TableSortDirection, useTableSort } from '../../hooks/useTableSort';
 import { CompactToolbar } from '../ui/CompactToolbar';
 import { BrsNaskahView } from './BrsNaskahView';
+import { BrsSubKelompokView } from './BrsSubKelompokView';
+import {
+  isAndilHighlightedNeg,
+  isAndilHighlightedPos,
+  roundAndilTwo,
+} from '../../utils/brsNaskahGenerator';
 
 interface BrsTabViewProps {
   records: RilisInflasiRecord[];
   filter: GlobalRilisFilter;
 }
 
-type BrsSubTab = 'komoditas' | 'tabel_kelompok' | 'kabkota' | 'naskah';
+type BrsSubTab = 'komoditas' | 'subkelompok' | 'tabel_kelompok' | 'kabkota' | 'naskah';
 type SortField = 'kodeKota' | 'namaKota' | 'ihk' | 'infMom' | 'infYtd' | 'infYoy';
 type CommodityMetric = 'MOM' | 'YTD' | 'YOY';
 type CommoditySortField =
@@ -28,7 +34,8 @@ type CommoditySortField =
   | 'kelompokKode'
   | 'ihk'
   | 'inf'
-  | 'andil';
+  | 'andil'
+  | 'andilRounded';
 
 const COMMODITY_ASC_KEYS: CommoditySortField[] = [
   'kodeKomoditas',
@@ -96,12 +103,16 @@ function sortCommodityRows(
         ? a.ihk
         : sortKey === 'inf'
         ? getMetricInf(a, metric)
+        : sortKey === 'andilRounded'
+        ? roundAndilTwo(getMetricAndil(a, metric))
         : getMetricAndil(a, metric);
     const vb =
       sortKey === 'ihk'
         ? b.ihk
         : sortKey === 'inf'
         ? getMetricInf(b, metric)
+        : sortKey === 'andilRounded'
+        ? roundAndilTwo(getMetricAndil(b, metric))
         : getMetricAndil(b, metric);
     const diff = sortDir === 'desc' ? vb - va : va - vb;
     if (Math.abs(diff) > 1e-12) return diff;
@@ -124,17 +135,16 @@ function getCommoditySortLabel(key: CommoditySortField, metric: CommodityMetric)
       return `Inf ${m}`;
     case 'andil':
       return `Andil ${m}`;
+    case 'andilRounded':
+      return `Andil ${m} (2 des)`;
   }
 }
 
-const ANDIL_HIGHLIGHT_THRESHOLD = 0.01 - 1e-9;
-const ANDIL_NEG_HIGHLIGHT_THRESHOLD = -0.01 - 1e-9;
-
 function getAndilHighlightCellClass(val: number): string {
-  if (val >= ANDIL_HIGHLIGHT_THRESHOLD) {
+  if (isAndilHighlightedPos(val)) {
     return 'bg-amber-200/75 text-rose-800 font-bold';
   }
-  if (val < ANDIL_NEG_HIGHLIGHT_THRESHOLD) {
+  if (isAndilHighlightedNeg(val)) {
     return 'bg-emerald-200/75 text-emerald-900 font-bold';
   }
   return `font-bold ${valueTextClass(val)}`;
@@ -322,8 +332,8 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
     let neg = 0;
     for (const r of matchingCommodities) {
       const val = getMetricAndil(r, commodityMetric);
-      if (val >= ANDIL_HIGHLIGHT_THRESHOLD) pos += 1;
-      else if (val < ANDIL_NEG_HIGHLIGHT_THRESHOLD) neg += 1;
+      if (isAndilHighlightedPos(val)) pos += 1;
+      else if (isAndilHighlightedNeg(val)) neg += 1;
     }
     return { pos, neg };
   }, [matchingCommodities, commodityMetric]);
@@ -360,16 +370,20 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
   }, [generalKabKota.kabKotaRows, kabSearch, kabSort.sortKey, kabSort.sortDir]);
 
   const handleExportKomoditas = () => {
-    const rows: Array<Array<string | number>> = sortedCommodities.map((r, i) => [
-      i + 1,
-      r.kodeKomoditas,
-      r.namaKomoditas,
-      r.kelompokKode,
-      r.kelompokNama,
-      Number(r.ihk.toFixed(2)),
-      Number(getMetricInf(r, commodityMetric).toFixed(2)),
-      Number(getMetricAndil(r, commodityMetric).toFixed(4)),
-    ]);
+    const rows: Array<Array<string | number>> = sortedCommodities.map((r, i) => {
+      const rawAndil = getMetricAndil(r, commodityMetric);
+      return [
+        i + 1,
+        r.kodeKomoditas,
+        r.namaKomoditas,
+        r.kelompokKode,
+        r.kelompokNama,
+        Number(r.ihk.toFixed(2)),
+        Number(getMetricInf(r, commodityMetric).toFixed(2)),
+        Number(rawAndil.toFixed(4)),
+        roundAndilTwo(rawAndil),
+      ];
+    });
     const kelompokSuffix = selectedKelompokMeta ? `_Kel_${selectedKelompokMeta.kelompokKode}` : '';
     const kelompokInfo = selectedKelompokMeta
       ? ` · Kelompok: ${selectedKelompokMeta.kelompokKode} — ${selectedKelompokMeta.kelompokNama}`
@@ -392,6 +406,7 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
         'IHK',
         `Inf ${metricLabel} (%)`,
         `Andil ${metricLabel}`,
+        `Andil ${metricLabel} (2 des)`,
       ],
       rows,
     });
@@ -581,6 +596,7 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
         {(
           [
             { id: 'komoditas', label: 'Andil Komoditas Total' },
+            { id: 'subkelompok', label: 'Andil Subkelompok' },
             { id: 'tabel_kelompok', label: 'IHK & Inflasi Kelompok' },
             { id: 'kabkota', label: 'Inflasi Umum Kab/Kota' },
             { id: 'naskah', label: 'Naskah BRS' },
@@ -716,7 +732,7 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
               </span>
               <span className="inline-flex items-center gap-1.5 text-emerald-800 font-medium">
                 <span className="inline-block h-2.5 w-2.5 rounded-xs bg-emerald-300 border border-emerald-500" />
-                Andil {metricLabel} &lt; -0,0100 ({highlightCounts.neg})
+                Andil {metricLabel} ≤ -0,0100 ({highlightCounts.neg})
               </span>
             </div>
             <span className="font-medium text-slate-600">
@@ -739,12 +755,13 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
                   {renderCommodityHeader('ihk', 'IHK')}
                   {renderCommodityHeader('inf', `Inf ${metricLabel}`)}
                   {renderCommodityHeader('andil', `Andil ${metricLabel}`)}
+                  {renderCommodityHeader('andilRounded', `Andil ${metricLabel} (2 des)`)}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {visibleCommodities.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
+                    <td colSpan={8} className="px-4 py-8 text-center text-slate-500">
                       {selectedKelompokMeta || commoditySearch.trim()
                         ? 'Tidak ada komoditas yang sesuai filter.'
                         : 'Tidak ada data komoditas pada periode ini.'}
@@ -754,8 +771,9 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
                   visibleCommodities.map((r, idx) => {
                     const activeInf = getMetricInf(r, commodityMetric);
                     const activeAndil = getMetricAndil(r, commodityMetric);
-                    const isPosHigh = activeAndil >= ANDIL_HIGHLIGHT_THRESHOLD;
-                    const isNegHigh = activeAndil < ANDIL_NEG_HIGHLIGHT_THRESHOLD;
+                    const roundedAndil = roundAndilTwo(activeAndil);
+                    const isPosHigh = isAndilHighlightedPos(activeAndil);
+                    const isNegHigh = isAndilHighlightedNeg(activeAndil);
 
                     const rowClass = isPosHigh
                       ? 'bg-amber-50/80 hover:bg-amber-100/75'
@@ -805,6 +823,13 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
                         >
                           {formatAndil(activeAndil, 4)}
                         </td>
+                        <td
+                          className={`px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap ${
+                            isPosHigh || isNegHigh ? 'font-bold' : 'text-slate-600'
+                          } ${valueTextClass(roundedAndil)}`}
+                        >
+                          {formatAndil(roundedAndil, 2)}
+                        </td>
                       </tr>
                     );
                   })
@@ -813,6 +838,26 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
             </table>
           </div>
         </section>
+      )}
+
+      {/* Sub-Tab 1B: Andil Subkelompok Menurut Kelompok Pengeluaran */}
+      {activeSubTab === 'subkelompok' && (
+        <BrsSubKelompokView
+          records={records}
+          tahun={filter.tahun}
+          bulan={filter.bulan}
+          activeRegion={activeRegion}
+          activeRegionLabel={activeRegionLabel}
+          metric={commodityMetric}
+          onMetricChange={setCommodityMetric}
+          selectedKelompok={effectiveKelompok}
+          onSelectedKelompokChange={setSelectedKelompok}
+          onInspectSubKelompok={(kelompokKode, subKodePrefix) => {
+            setSelectedKelompok(kelompokKode);
+            setCommoditySearch(subKodePrefix);
+            setActiveSubTab('komoditas');
+          }}
+        />
       )}
 
       {/* Sub-Tab 2: Tabel 1 IHK & Inflasi Menurut Kelompok Pengeluaran (Format BRS BPS) */}
