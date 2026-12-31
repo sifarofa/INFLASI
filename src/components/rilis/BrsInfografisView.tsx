@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Copy, Download, QrCode, Upload, X } from 'lucide-react';
+import { Check, Copy, Download, FileDown, QrCode, Upload, X } from 'lucide-react';
 import type { RilisInflasiRecord } from '../../types/rilisInflasi';
 import { generateBrsNaskah, getDefaultNomorBrs } from '../../utils/brsNaskahGenerator';
 import {
@@ -11,6 +11,7 @@ import {
   type BrsInfografisAssets,
   loadBrsInfografisAssets,
 } from '../../utils/brsInfografisAssets';
+import { downloadCanvasAsPdf } from '../../utils/canvasToPdf';
 import { CompactToolbar } from '../ui/CompactToolbar';
 
 interface BrsInfografisViewProps {
@@ -178,6 +179,33 @@ export const BrsInfografisView: React.FC<BrsInfografisViewProps> = ({
     document.body.removeChild(a);
   };
 
+  const handleDownloadPdf = () => {
+    const canvas = renderBrsInfografisCanvas(doc, records, effectiveAssets, {
+      format,
+      metric,
+      showQr,
+      websiteUrl,
+    });
+    if (!canvas) return;
+    const tag = format === 'pdf' ? 'A4' : format === 'portrait' ? '4x5' : '16x9';
+    const pageDims =
+      format === 'pdf'
+        ? { pageWidthPt: 595.28, pageHeightPt: 841.89 }
+        : format === 'portrait'
+          ? { pageWidthPt: 540, pageHeightPt: 675 }
+          : { pageWidthPt: 841.89, pageHeightPt: 473.56 };
+    downloadCanvasAsPdf(
+      canvas,
+      `Infografis_BRS_${activeRegion}_${tahun}_${String(bulan).padStart(2, '0')}_${tag}.pdf`,
+      {
+        ...pageDims,
+        title: `Infografis BRS ${doc.regionDisplayName} ${doc.periodLabel}`,
+        jpegQuality: 0.96,
+        upscaleFactor: 1.5,
+      }
+    );
+  };
+
   const handleCopyImage = async () => {
     const canvas = renderBrsInfografisCanvas(doc, records, effectiveAssets, {
       format,
@@ -210,7 +238,7 @@ export const BrsInfografisView: React.FC<BrsInfografisViewProps> = ({
     <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
       <CompactToolbar
         title={`Infografis BRS — ${doc.regionDisplayName}`}
-        subtitle={`${doc.periodLabel} · ${sizeLabel} · Siap unduh PNG`}
+        subtitle={`${doc.periodLabel} · ${sizeLabel} · Siap unduh PNG & PDF`}
         tooltip="Template mengikuti tata letak Gambar 2 PDF BRS resmi BPS Provinsi Kalimantan Barat. No. BRS, tanggal rilis, dan QR Code tersinkron otomatis dengan Naskah BRS."
         filters={
           <div className="flex flex-wrap items-center gap-2">
@@ -324,13 +352,23 @@ export const BrsInfografisView: React.FC<BrsInfografisViewProps> = ({
               {copiedImg ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
               <span>{copiedImg ? 'Tersalin!' : 'Salin Gambar'}</span>
             </button>
+
+            <button
+              type="button"
+              onClick={handleDownloadPng}
+              disabled={!previewUrl}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap disabled:opacity-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>PNG</span>
+            </button>
           </div>
         }
         primaryAction={{
-          label: 'Download PNG',
-          icon: <Download className="h-3.5 w-3.5" />,
+          label: 'Download PDF',
+          icon: <FileDown className="h-3.5 w-3.5" />,
           tone: 'secondary',
-          onClick: handleDownloadPng,
+          onClick: handleDownloadPdf,
         }}
       />
 
