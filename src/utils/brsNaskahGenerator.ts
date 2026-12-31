@@ -207,6 +207,28 @@ export function getDefaultNomorBrs(tahun: number, bulan: number): string {
   return `No. .../${mm}/61/Th. ${thRoman}`;
 }
 
+/**
+ * Accepts flexible user input for Nomor BRS:
+ * - empty => default "No. .../MM/61/Th. XXIX"
+ * - digits only (e.g. "73") => "No. 73/MM/61/Th. XXIX"
+ * - without "No." prefix (e.g. "73/12/61/Th. XXIX") => "No. 73/12/61/Th. XXIX"
+ * - full string starting with "No." => preserved as typed
+ */
+export function formatNomorBrsInput(raw: string, tahun: number, bulan: number): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return getDefaultNomorBrs(tahun, bulan);
+  if (/^\d+[A-Za-z-]*$/.test(trimmed)) {
+    const releaseMonth = bulan === 12 ? 1 : bulan + 1;
+    const mm = String(releaseMonth).padStart(2, '0');
+    const thRoman = tahun >= 2026 ? `XXIX` : `XXVIII`;
+    return `No. ${trimmed}/${mm}/61/Th. ${thRoman}`;
+  }
+  if (/^no\.?\s+/i.test(trimmed)) {
+    return trimmed.replace(/^no\.?\s+/i, 'No. ');
+  }
+  return `No. ${trimmed}`;
+}
+
 function formatRegionDisplayName(kodeKota: string, rawLabel: string): string {
   if (kodeKota === KALBAR_PROVINCE_CODE || kodeKota === '6100') {
     return 'Provinsi Kalimantan Barat';
@@ -527,7 +549,7 @@ export function generateBrsNaskah(
   const prevMonthPeriodLabel =
     bulan === 1 ? formatFullBulanTahun(prevYear, 12) : formatFullBulanTahun(tahun, bulan - 1);
 
-  const nomorBrs = options.nomorBrs?.trim() || getDefaultNomorBrs(tahun, bulan);
+  const nomorBrs = formatNomorBrsInput(options.nomorBrs ?? '', tahun, bulan);
   const tanggalRilis = options.tanggalRilis?.trim() || getDefaultReleaseDate(tahun, bulan);
 
   const tabel1 = getBrsTabel1Kelompok(records, tahun, bulan, activeRegion);
@@ -1092,6 +1114,7 @@ function escapeHtml(value: string): string {
 
 export interface BrsWordChartImagesPayload {
   gambar1YoyPng?: string;
+  qrCodeDataUrl?: string;
 }
 
 export function buildWordDocHtml(
@@ -1221,10 +1244,26 @@ export function buildWordDocHtml(
 </style>
 </head>
 <body>
-  <div style="color:#ea580c;font-weight:bold;font-size:15pt;letter-spacing:0.5px;">BERITA RESMI STATISTIK</div>
+  ${
+    chartImages?.qrCodeDataUrl
+      ? `<table style="width:100%;border-collapse:collapse;margin-bottom:6px;">
+    <tr>
+      <td style="vertical-align:top;">
+        <div style="color:#ea580c;font-weight:bold;font-size:15pt;letter-spacing:0.5px;">BERITA RESMI STATISTIK</div>
+        <div style="font-size:9.5pt;color:#475569;margin-top:2px;">${escapeHtml(
+          doc.nomorBrs
+        )}, ${escapeHtml(doc.tanggalRilis)}</div>
+      </td>
+      <td style="width:76px;text-align:right;vertical-align:top;">
+        <img src="${chartImages.qrCodeDataUrl}" alt="QR Code BRS" style="width:66px;height:66px;object-fit:contain;" />
+      </td>
+    </tr>
+  </table>`
+      : `<div style="color:#ea580c;font-weight:bold;font-size:15pt;letter-spacing:0.5px;">BERITA RESMI STATISTIK</div>
   <div style="font-size:9.5pt;color:#475569;margin-bottom:8px;">${escapeHtml(
     doc.nomorBrs
-  )}, ${escapeHtml(doc.tanggalRilis)}</div>
+  )}, ${escapeHtml(doc.tanggalRilis)}</div>`
+  }
   <h1 style="color:#ea580c;font-size:16pt;margin:0 0 12px;border-bottom:2px solid #f59e0b;padding-bottom:6px;">${escapeAndItalicizeHtml(
     doc.judul
   )}</h1>

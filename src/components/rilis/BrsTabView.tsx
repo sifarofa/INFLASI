@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, ArrowUpDown, Download } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Download, RotateCcw, Upload, X } from 'lucide-react';
 import type { GlobalRilisFilter, RilisInflasiRecord } from '../../types/rilisInflasi';
 import {
   getBrsKabKotaGeneralTable,
@@ -14,7 +14,10 @@ import { type TableSortDirection, useTableSort } from '../../hooks/useTableSort'
 import { CompactToolbar } from '../ui/CompactToolbar';
 import { BrsNaskahView } from './BrsNaskahView';
 import { BrsSubKelompokView } from './BrsSubKelompokView';
+import { BrsInfografisView } from './BrsInfografisView';
 import {
+  formatNomorBrsInput,
+  getDefaultNomorBrs,
   isAndilHighlightedNeg,
   isAndilHighlightedPos,
   roundAndilTwo,
@@ -25,7 +28,13 @@ interface BrsTabViewProps {
   filter: GlobalRilisFilter;
 }
 
-type BrsSubTab = 'komoditas' | 'subkelompok' | 'tabel_kelompok' | 'kabkota' | 'naskah';
+type BrsSubTab =
+  | 'komoditas'
+  | 'subkelompok'
+  | 'tabel_kelompok'
+  | 'kabkota'
+  | 'naskah'
+  | 'infografis';
 type SortField = 'kodeKota' | 'namaKota' | 'ihk' | 'infMom' | 'infYtd' | 'infYoy';
 type CommodityMetric = 'MOM' | 'YTD' | 'YOY';
 type CommoditySortField =
@@ -206,6 +215,68 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
       KALBAR_PROVINCE_CODE
     );
   }, [regions, filter.wilayah]);
+
+  // Shared BRS release identity (persisted per region & period across Naskah BRS + Infografis)
+  const metaStorageKey = `brs-release-meta-${activeRegion}-${filter.tahun}-${filter.bulan}`;
+  const defaultNomorBrs = getDefaultNomorBrs(filter.tahun, filter.bulan);
+  const [nomorBrs, setNomorBrs] = useState<string>(defaultNomorBrs);
+  const [tanggalRilis, setTanggalRilis] = useState<string>('');
+  const [customQrDataUrl, setCustomQrDataUrl] = useState<string | null>(null);
+  const sharedQrInputRef = useRef<HTMLInputElement | null>(null);
+
+  const loadedMetaKeyRef = useRef<string>('');
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(metaStorageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved) as {
+          nomorBrs?: string;
+          tanggalRilis?: string;
+          customQrDataUrl?: string | null;
+        };
+        setNomorBrs(parsed.nomorBrs ?? defaultNomorBrs);
+        setTanggalRilis(parsed.tanggalRilis ?? '');
+        setCustomQrDataUrl(parsed.customQrDataUrl ?? null);
+        loadedMetaKeyRef.current = metaStorageKey;
+        return;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    setNomorBrs(defaultNomorBrs);
+    setTanggalRilis('');
+    setCustomQrDataUrl(null);
+    loadedMetaKeyRef.current = metaStorageKey;
+  }, [metaStorageKey, defaultNomorBrs]);
+
+  useEffect(() => {
+    if (loadedMetaKeyRef.current !== metaStorageKey) return;
+    try {
+      const payload = {
+        nomorBrs,
+        tanggalRilis,
+        customQrDataUrl:
+          customQrDataUrl && customQrDataUrl.length < 1_500_000 ? customQrDataUrl : null,
+      };
+      window.localStorage.setItem(metaStorageKey, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [metaStorageKey, nomorBrs, tanggalRilis, customQrDataUrl]);
+
+  const handleSharedQrUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !file.type.startsWith('image/')) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setCustomQrDataUrl(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
 
   const brsSummary = useMemo(
     () => getBrsSummary(records, filter.tahun, filter.bulan, activeRegion, filter.indicator),
@@ -600,6 +671,7 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
             { id: 'tabel_kelompok', label: 'IHK & Inflasi Kelompok' },
             { id: 'kabkota', label: 'Inflasi Umum Kab/Kota' },
             { id: 'naskah', label: 'Naskah BRS' },
+            { id: 'infografis', label: 'Infografis' },
           ] as const
         ).map((tab) => (
           <button
@@ -617,6 +689,90 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
             {tab.label}
           </button>
         ))}
+      </div>
+
+      {/* Shared BRS Identity Bar (syncs No. BRS, Tgl. Rilis, and QR Code across Naskah BRS & Infografis) */}
+      <div className="bg-white border border-slate-200 rounded-lg px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-1.5">
+            <label htmlFor="shared-brs-nomor" className="text-[11px] font-bold text-slate-700 whitespace-nowrap">
+              No. BRS
+            </label>
+            <input
+              id="shared-brs-nomor"
+              type="text"
+              value={nomorBrs}
+              onChange={(e) => setNomorBrs(e.target.value)}
+              placeholder={`Ketik nomor (mis. 73) atau lengkap`}
+              className="h-8 w-52 rounded-md border border-slate-300 bg-white px-2.5 text-xs text-slate-900 focus:border-purple-600 focus:outline-none"
+            />
+          </div>
+          <div className="flex items-center gap-1.5">
+            <label htmlFor="shared-brs-tgl" className="text-[11px] font-bold text-slate-700 whitespace-nowrap">
+              Tgl. Rilis
+            </label>
+            <input
+              id="shared-brs-tgl"
+              type="text"
+              value={tanggalRilis}
+              onChange={(e) => setTanggalRilis(e.target.value)}
+              placeholder="Otomatis tgl 1 bulan berikutnya"
+              className="h-8 w-44 rounded-md border border-slate-300 bg-white px-2.5 text-xs text-slate-900 focus:border-purple-600 focus:outline-none"
+            />
+          </div>
+          <span className="hidden xl:inline text-[11px] text-slate-500">
+            Hasil: <strong className="text-slate-800">{formatNomorBrsInput(nomorBrs, filter.tahun, filter.bulan)}</strong>
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={sharedQrInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/svg+xml"
+            className="hidden"
+            onChange={handleSharedQrUpload}
+          />
+          {customQrDataUrl && (
+            <img
+              src={customQrDataUrl}
+              alt="Preview QR Code"
+              className="h-8 w-8 rounded border border-slate-200 bg-white object-contain p-0.5"
+            />
+          )}
+          <button
+            type="button"
+            onClick={() => sharedQrInputRef.current?.click()}
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            <span>{customQrDataUrl ? 'Ganti QR Code' : 'Upload QR Code'}</span>
+          </button>
+          {customQrDataUrl && (
+            <button
+              type="button"
+              onClick={() => setCustomQrDataUrl(null)}
+              title="Hapus QR kustom dan kembali ke default"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-500 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+          {(nomorBrs !== defaultNomorBrs || tanggalRilis !== '') && (
+            <button
+              type="button"
+              onClick={() => {
+                setNomorBrs(defaultNomorBrs);
+                setTanggalRilis('');
+              }}
+              title="Reset No. BRS & Tgl. Rilis ke default"
+              className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>Reset</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Sub-Tab 1: Andil Komoditas Total */}
@@ -1222,6 +1378,28 @@ export const BrsTabView: React.FC<BrsTabViewProps> = ({ records, filter }) => {
           bulan={filter.bulan}
           activeRegion={activeRegion}
           activeRegionLabel={activeRegionLabel}
+          nomorBrs={nomorBrs}
+          onNomorBrsChange={setNomorBrs}
+          tanggalRilis={tanggalRilis}
+          onTanggalRilisChange={setTanggalRilis}
+          customQrDataUrl={customQrDataUrl}
+        />
+      )}
+
+      {/* Sub-Tab 5: Infografis BRS */}
+      {activeSubTab === 'infografis' && (
+        <BrsInfografisView
+          records={records}
+          tahun={filter.tahun}
+          bulan={filter.bulan}
+          activeRegion={activeRegion}
+          activeRegionLabel={activeRegionLabel}
+          nomorBrs={nomorBrs}
+          onNomorBrsChange={setNomorBrs}
+          tanggalRilis={tanggalRilis}
+          onTanggalRilisChange={setTanggalRilis}
+          customQrDataUrl={customQrDataUrl}
+          onCustomQrChange={setCustomQrDataUrl}
         />
       )}
     </div>
