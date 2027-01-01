@@ -26,35 +26,35 @@
   font-size: var(--rilis-fs-body);
 }
 
-.rilis-scope h1,
-.rilis-scope h2,
-.rilis-scope h3,
-.rilis-scope h4,
-.rilis-scope .text-sm {
+.rilis-scope h1:not(.full-brs-page *):not(.brs-naskah-paper *),
+.rilis-scope h2:not(.full-brs-page *):not(.brs-naskah-paper *),
+.rilis-scope h3:not(.full-brs-page *):not(.brs-naskah-paper *),
+.rilis-scope h4:not(.full-brs-page *):not(.brs-naskah-paper *),
+.rilis-scope .text-sm:not(.full-brs-page *):not(.brs-naskah-paper *) {
   font-size: var(--rilis-fs-heading);
 }
 
-.rilis-scope .text-base {
+.rilis-scope .text-base:not(.full-brs-page *):not(.brs-naskah-paper *) {
   font-size: calc(var(--rilis-fs-heading) + 2px);
 }
 
-.rilis-scope .text-xl {
+.rilis-scope .text-xl:not(.full-brs-page *):not(.brs-naskah-paper *) {
   font-size: calc(var(--rilis-fs-heading) + 6px);
 }
 
-.rilis-scope .text-xs,
-.rilis-scope table,
-.rilis-scope th,
-.rilis-scope td,
-.rilis-scope select,
-.rilis-scope input,
-.rilis-scope button,
-.rilis-scope label {
+.rilis-scope .text-xs:not(.full-brs-page *):not(.brs-naskah-paper *),
+.rilis-scope table:not(.full-brs-page *):not(.brs-naskah-paper *),
+.rilis-scope th:not(.full-brs-page *):not(.brs-naskah-paper *),
+.rilis-scope td:not(.full-brs-page *):not(.brs-naskah-paper *),
+.rilis-scope select:not(.full-brs-page *):not(.brs-naskah-paper *),
+.rilis-scope input:not(.full-brs-page *):not(.brs-naskah-paper *),
+.rilis-scope button:not(.full-brs-page *):not(.brs-naskah-paper *),
+.rilis-scope label:not(.full-brs-page *):not(.brs-naskah-paper *) {
   font-size: var(--rilis-fs-body);
 }
 
-.rilis-scope .text-\[11px\],
-.rilis-scope .text-\[10px\] {
+.rilis-scope .text-\[11px\]:not(.full-brs-page *):not(.brs-naskah-paper *),
+.rilis-scope .text-\[10px\]:not(.full-brs-page *):not(.brs-naskah-paper *) {
   font-size: var(--rilis-fs-small);
 }
 
@@ -123,3 +123,71 @@
 .rilis-hl-dot-09 { background-color: var(--rilis-hl-acc-09, #e11d48); }
 .rilis-hl-dot-10 { background-color: var(--rilis-hl-acc-10, #65a30d); }
 .rilis-hl-dot-11 { background-color: var(--rilis-hl-acc-11, #c026d3); }
+
+/* Full BRS exact A4 publication layout & zero-margin multi-page print styles */
+.brs-naskah-paper {
+  font-family: 'Lato', 'Plus Jakarta Sans', 'Calibri', 'Segoe UI', Arial, sans-serif;
+}
+
+.full-brs-page {
+  width: 210mm;
+  height: 297mm;
+  background-color: #ffffff;
+  color: #111827;
+  position: relative;
+  overflow: hidden;
+  box-sizing: border-box;
+  font-family: 'Lato', 'Plus Jakarta Sans', 'Calibri', 'Segoe UI', Arial, sans-serif;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+#full-brs-print-portal {
+  display: none;
+}
+
+@page {
+  size: A4 portrait;
+  margin: 0;
+}
+
+@media print {
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.printing-full-brs > *:not(#full-brs-print-portal) {
+    display: none !important;
+  }
+
+  body.printing-full-brs > #full-brs-print-portal {
+    display: block !important;
+    width: 210mm !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+
+  body.printing-full-brs .full-brs-page {
+    width: 210mm !important;
+    height: 297mm !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    page-break-after: always !important;
+    break-after: page !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  body.printing-full-brs .full-brs-page:last-child {
+    page-break-after: auto !important;
+    break-after: auto !important;
+  }
+}

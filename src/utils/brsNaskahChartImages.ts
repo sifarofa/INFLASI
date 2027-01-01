@@ -21,7 +21,7 @@ export function renderBrsGambar1Png(
 
   const [y0, y1, y2] = series.years;
   const w = 900;
-  const h = 325;
+  const h = 358;
   const scale = 2;
 
   const canvas = document.createElement('canvas');
@@ -153,28 +153,32 @@ export function renderBrsGambar1Png(
     lx += 13 + measureLegItem(it) + 24;
   });
 
-  // Official caption below legend with italicized Year on Year (y-on-y)
-  ctx.fillStyle = '#ed7d31';
+  // Official 2-line bold orange hanging-indent caption matching Page 9 of the BPS PDF (Lato-Bold 12pt ≈ 21px on 900px canvas)
+  ctx.fillStyle = '#f48238';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  ctx.font = `bold 11.5px ${FONT}`;
-  ctx.fillText('Gambar 1', left, bottom + 54);
-  const captionRuns: Array<{ text: string; italic: boolean }> = [
+  const capFont = '"Lato", "Calibri", "Segoe UI", Arial, sans-serif';
+  const capSize = 21;
+  ctx.font = `bold ${capSize}px ${capFont}`;
+  ctx.fillText('Gambar 1', left, bottom + 58);
+
+  const captionX = left + 124;
+  const line1Runs: Array<{ text: string; italic: boolean }> = [
     { text: 'Tingkat Inflasi ', italic: false },
     { text: 'Year on Year', italic: true },
     { text: ' (', italic: false },
     { text: 'y-on-y', italic: true },
-    {
-      text: `) ${doc.regionDisplayName} (Persen), Januari ${y0} - ${doc.periodLabel}`,
-      italic: false,
-    },
+    { text: `) ${doc.regionDisplayName} (Persen),`, italic: false },
   ];
-  let cxPos = left + 74;
-  for (const run of captionRuns) {
-    ctx.font = `${run.italic ? 'italic ' : ''}11.5px ${FONT}`;
-    ctx.fillText(run.text, cxPos, bottom + 54);
+  let cxPos = captionX;
+  for (const run of line1Runs) {
+    ctx.font = `${run.italic ? 'italic ' : ''}bold ${capSize}px ${capFont}`;
+    ctx.fillText(run.text, cxPos, bottom + 58);
     cxPos += ctx.measureText(run.text).width;
   }
+
+  ctx.font = `bold ${capSize}px ${capFont}`;
+  ctx.fillText(`Januari ${y0} - ${doc.periodLabel}`, captionX, bottom + 85);
 
   return canvas.toDataURL('image/png');
 }
