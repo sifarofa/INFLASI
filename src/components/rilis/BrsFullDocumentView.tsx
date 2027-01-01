@@ -90,16 +90,16 @@ const BrsPageFooter: React.FC<{ pageNum: number; doc: BrsNaskahDocument }> = ({ 
   const isEven = pageNum % 2 === 0;
   return (
     <div
-      className={`absolute bottom-[8.5mm] left-[8.8mm] right-[8.8mm] flex items-end text-[#f48238] font-['Lato','Plus_Jakarta_Sans','Calibri',sans-serif] ${
+      className={`absolute bottom-[9.5mm] left-[8mm] right-[8mm] z-20 flex items-end text-[#f48238] font-['Lato','Plus_Jakarta_Sans','Calibri',sans-serif] ${
         isEven ? 'justify-start' : 'justify-end'
       }`}
     >
       {isEven ? (
         <>
-          <span className="text-[24pt] font-normal leading-[0.8] tabular-nums w-[11.2mm] shrink-0">
+          <span className="text-[24pt] font-normal leading-none tabular-nums w-[12mm] shrink-0">
             {pageNum}
           </span>
-          <div className="text-[8pt] font-normal leading-[1.28] tracking-[0.005em]">
+          <div className="text-[8pt] font-normal leading-[1.28] tracking-[0.005em] max-w-[168mm] break-words">
             <div>{doc.judul}</div>
             <div>
               {doc.nomorBrs}, {doc.tanggalRilis}
@@ -108,13 +108,13 @@ const BrsPageFooter: React.FC<{ pageNum: number; doc: BrsNaskahDocument }> = ({ 
         </>
       ) : (
         <>
-          <div className="text-[8pt] font-normal leading-[1.28] tracking-[0.005em] text-right">
+          <div className="text-[8pt] font-normal leading-[1.28] tracking-[0.005em] text-right max-w-[168mm] break-words">
             <div>{doc.judul}</div>
             <div>
               {doc.nomorBrs}, {doc.tanggalRilis}
             </div>
           </div>
-          <span className="text-[24pt] font-normal leading-[0.8] tabular-nums text-right w-[11.2mm] shrink-0">
+          <span className="text-[24pt] font-normal leading-none tabular-nums text-right w-[12mm] shrink-0">
             {pageNum}
           </span>
         </>
@@ -983,11 +983,15 @@ export const BrsFullDocumentView: React.FC<BrsFullDocumentViewProps> = ({
     const safePeriod = doc.periodLabel.replace(/[^A-Za-z0-9]+/g, '_');
     document.title = `BRS_Full_${safeRegion}_${safePeriod}`;
     document.body.classList.add('printing-full-brs');
-    window.print();
-    window.setTimeout(() => {
+    const cleanup = () => {
       document.body.classList.remove('printing-full-brs');
       document.title = prevTitle;
-    }, 300);
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    // Flush print class synchronously so browser print snapshot keeps user activation
+    void document.body.offsetHeight;
+    window.print();
   };
 
   const handleDownloadDoc = () => {
@@ -1169,7 +1173,7 @@ export const BrsFullDocumentView: React.FC<BrsFullDocumentViewProps> = ({
     // ─── PAGE 3: SECTION 1 + TABEL 1 + KETERANGAN + CONTINUATION ────────────
     pages.push(
       <div key={`${keyPrefix}-p3`} className={pageClass}>
-        <div className="pt-[19.2mm] px-[20mm]">
+        <div className="pt-[19.2mm] px-[20mm] max-h-[269.5mm] overflow-hidden">
           <h2 className="text-[14pt] font-bold text-[#f48238] mb-[10pt] tracking-[-0.01em] leading-[1.2]">
             1. Indeks Harga Konsumen/Inflasi Menurut Kelompok
           </h2>
@@ -1222,7 +1226,7 @@ export const BrsFullDocumentView: React.FC<BrsFullDocumentViewProps> = ({
       const pNum = currentPageNum;
       pages.push(
         <div key={`${keyPrefix}-body-${pageIdx}`} className={pageClass}>
-          <div className="pt-[19.2mm] px-[20mm]">
+          <div className="pt-[19.2mm] px-[20mm] max-h-[269.5mm] overflow-hidden">
             {items.map((item, idx) => {
               const prev = idx > 0 ? items[idx - 1] : null;
               if (item.kind === 'para') {
@@ -1276,7 +1280,7 @@ export const BrsFullDocumentView: React.FC<BrsFullDocumentViewProps> = ({
       const pNum = currentPageNum;
       pages.push(
         <div key={`${keyPrefix}-sec3`} className={pageClass}>
-          <div className="pt-[19.2mm] px-[20mm]">
+          <div className="pt-[19.2mm] px-[20mm] max-h-[269.5mm] overflow-hidden">
             {gambar1DataUrl && (
               <div className="mb-[18pt]">
                 <img
@@ -1464,9 +1468,9 @@ export const BrsFullDocumentView: React.FC<BrsFullDocumentViewProps> = ({
       {/* Offscreen hidden measurement container (exact 170mm column width, Lato 12pt) */}
       <div
         aria-hidden="true"
-        className="fixed left-[-9999px] top-0 w-[170mm] invisible pointer-events-none font-['Lato','Plus_Jakarta_Sans','Calibri','Segoe_UI',Arial,sans-serif] text-[#111827]"
+        className="full-brs-probe fixed left-[-9999px] top-0 w-[170mm] invisible pointer-events-none font-['Lato','Plus_Jakarta_Sans','Calibri','Segoe_UI',Arial,sans-serif] text-[#111827]"
       >
-        <div ref={probeUsableRef} className="h-[253.3mm] w-full" />
+        <div ref={probeUsableRef} className="h-[250mm] w-full" />
         <div ref={probeGapRef} className="h-[6.2pt] w-full" />
         <p ref={probeLineRef} className="text-[12pt] font-normal leading-[1.22] m-0 p-0">
           Ag
